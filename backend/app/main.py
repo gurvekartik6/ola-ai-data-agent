@@ -32,7 +32,7 @@ def live():
 def ready():
     try:
         with connect() as conn:
-            conn.execute("SELECT 1")
+            conn.execute("SELECT 1 FROM analytics.rides LIMIT 1")
         return {"status": "ready"}
     except Exception:
         log.warning("Database readiness check failed")
@@ -68,8 +68,8 @@ def dashboard():
         metrics = read_query("""
             SELECT (SELECT count(*) FROM rides) AS rides,
                    (SELECT count(*) FROM rides WHERE status='completed') AS completed,
-                   (SELECT coalesce(sum(amount),0) FROM payments WHERE status='paid') AS revenue,
-                   (SELECT round(avg(score),2) FROM ratings) AS rating
+                   (SELECT coalesce(sum(amount),0) FROM payments WHERE payment_status='completed') AS revenue,
+                   (SELECT round(avg(rating),2) FROM ratings) AS rating
         """)[0]
         metrics["by_status"] = read_query("SELECT status, count(*) AS rides FROM rides GROUP BY status ORDER BY status")
         return metrics
