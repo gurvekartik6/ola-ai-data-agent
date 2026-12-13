@@ -10,6 +10,9 @@ node_modules/
 dist/
 *.log
 
-# Private source datasets and Streamlit credentials
-/datasets/private/
+# Do not commit private uploads or Streamlit credentials.
+*.csv
+*.sqlite
+*.sqlite3
+/datasets/
 .streamlit/secrets.toml
