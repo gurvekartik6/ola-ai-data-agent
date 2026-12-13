@@ -5,6 +5,7 @@ services:
       POSTGRES_USER: datahelm
       POSTGRES_PASSWORD: local-admin-development
       POSTGRES_DB: datahelm
+      DATAHELM_READER_PASSWORD: ${DATAHELM_READER_PASSWORD:?Set a local reader password}
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
