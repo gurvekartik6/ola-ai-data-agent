@@ -6,7 +6,7 @@ from config.settings import get_settings
 def connect():
     return psycopg.connect(
         get_settings().database_url.get_secret_value(),
-        connect_timeout=5, row_factory=dict_row
+        connect_timeout=15, row_factory=dict_row, prepare_threshold=None
     )
 
 def read_query(sql: str):
