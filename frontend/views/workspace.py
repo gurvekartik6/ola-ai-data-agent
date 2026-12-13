@@ -26,31 +26,59 @@ def dashboard(token):
 
 def analyst(token):
     st.title("AI data analyst")
-    st.caption("Review the generated SQL and returned evidence. Queries are bounded and read-only.")
-    with st.form("question"):
-        question = st.text_area("Ask about the dataset", placeholder="What is the total paid revenue?", max_chars=2000)
-        submitted = st.form_submit_button("Run analysis", type="primary")
-    if submitted:
-        st.session_state.pop("analysis", None)
-        if not question.strip():
-            st.warning("Enter a question.")
-        else:
+    st.caption("Your conversation history is saved to your account. Each question is analyzed independently.")
+    try:
+        conversations = request("/api/conversations", token=token)
+    except ApiError as exc:
+        st.error(str(exc))
+        return
+    with st.expander("Create a conversation", expanded=not conversations):
+        with st.form("new_thread", clear_on_submit=True):
+            title = st.text_input("Conversation title", value="New analysis", max_chars=100)
+            create = st.form_submit_button("Create conversation")
+        if create:
             try:
-                with st.spinner("Analyzing your question..."):
-                    st.session_state["analysis"] = request("/api/analyze", method="POST", token=token, json={"question": question})
+                thread = request("/api/conversations", method="POST", token=token, json={"title": title.strip() or "New analysis"})
+                st.session_state["thread"] = thread["id"]
+                st.rerun()
             except ApiError as exc:
                 st.error(str(exc))
-    result = st.session_state.get("analysis")
-    if result:
-        if result.get("sql"):
-            st.code(result["sql"], language="sql")
-        if "rows" in result:
-            frame = pd.DataFrame(result["rows"])
-            st.dataframe(frame, use_container_width=True)
-            # JSON avoids spreadsheet formula interpretation of arbitrary text.
-            st.download_button("Export results (JSON)", json.dumps(result, default=str, indent=2), "analysis.json", "application/json")
-        else:
-            st.info(result.get("message", "No result."))
+    if not conversations:
+        st.info("Create a conversation to begin.")
+        return
+    by_id = {thread["id"]: thread for thread in conversations}
+    ids = list(by_id)
+    if st.session_state.get("thread") not in ids:
+        st.session_state["thread"] = ids[0]
+    thread_id = st.selectbox("Your conversations", ids, format_func=lambda key: by_id[key]["title"] + " · " + by_id[key]["created_at"][:10], key="thread")
+    try:
+        messages = request("/api/conversations/" + thread_id, token=token)
+    except ApiError as exc:
+        st.error(str(exc))
+        return
+    if not messages:
+        st.info("Start by asking a question about your dataset.")
+    for message in messages:
+        with st.chat_message("user"):
+            st.text(message["question"])
+        with st.chat_message("assistant"):
+            result = message["result"]
+            if result.get("sql"):
+                with st.expander("Generated SQL"):
+                    st.code(result["sql"], language="sql")
+            if "rows" in result:
+                st.dataframe(pd.DataFrame(result["rows"]), width="stretch", hide_index=True)
+                st.download_button("Export result (JSON)", json.dumps(result, default=str, indent=2), "analysis.json", "application/json", key="export_" + message["id"])
+            else:
+                st.text(result.get("message", "No result."))
+    if question := st.chat_input("Ask about the dataset", max_chars=2000):
+        if question.strip():
+            try:
+                with st.spinner("Analyzing your question..."):
+                    request("/api/analyze", method="POST", token=token, json={"question": question, "conversation_id": thread_id})
+                st.rerun()
+            except ApiError as exc:
+                st.error(str(exc))
 
 def quality(token):
     st.title("Data quality workspace")
@@ -66,7 +94,7 @@ def quality(token):
     result = st.session_state.get("profile")
     if result:
         st.metric("Rows", result["row_count"])
-        st.dataframe(pd.DataFrame({"column": result["columns"], "missing": [result["missing_values"][c] for c in result["columns"]]}), use_container_width=True)
+        st.dataframe(pd.DataFrame({"column": result["columns"], "missing": [result["missing_values"][c] for c in result["columns"]]}), width="stretch")
         st.download_button("Export profile", json.dumps(result, indent=2), "profile.json", "application/json")
 
 def diagnostics(token):
