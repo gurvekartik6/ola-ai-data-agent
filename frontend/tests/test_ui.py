@@ -43,3 +43,18 @@ def test_authenticated_chat_empty_state(monkeypatch):
     assert any(b.label=="New chat" for b in app.sidebar.button)
     assert any(b.label=="Upload CSV" for b in app.button)
     assert len(app.radio)==0
+
+def test_landing_actions_and_single_navbar():
+    app=AppTest.from_file(str(ROOT/"streamlit_app.py")).run()
+    assert not app.exception
+    assert sum(b.key=="nav_home" for b in app.button)==1
+    assert sum(b.key=="nav_login" for b in app.button)==1
+    assert any("Illustrative example" in m.value for m in app.markdown)
+    app.button(key="hero_register").click().run()
+    assert not app.exception
+    assert app.title[0].value=="Create your account"
+    app.button(key="nav_home").click().run()
+    assert not app.exception
+    app.button(key="hero_login").click().run()
+    assert not app.exception
+    assert app.title[0].value=="Welcome back"
