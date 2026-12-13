@@ -65,6 +65,7 @@ def query_dataset(account_id,dataset_id,statement):
         # Fetch one chunk at a time. A named cursor holds its own position
         # inside the same account-scoped transaction.
         with conn.cursor(name="csv_analysis_chunks") as cur:
+            cur.itersize=4
             cur.execute("""SELECT chunk_no,rows_json FROM workspace.csv_chunks
                 WHERE dataset_id=%s AND account_id=%s ORDER BY chunk_no""",(dataset_id,account_id))
             def stream():
