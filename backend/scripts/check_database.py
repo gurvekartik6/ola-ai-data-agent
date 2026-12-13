@@ -67,11 +67,9 @@ def main():
     except Exception as exc:
         print(f"Configuration failed: {type(exc).__name__}. Check backend/.env; values are not printed.")
         return 1
-    analytics = check("DATABASE_URL", s.database_url, "datahelm_app",
-                      "SELECT 1 FROM analytics.rides LIMIT 1", args.direct)
     workspace = check("WORKSPACE_DATABASE_URL", s.workspace_database_url, "datahelm_workspace",
-                      "SELECT 1 FROM workspace.accounts LIMIT 1", args.direct)
-    return 0 if analytics and workspace else 1
+                      "SELECT 1 FROM workspace.csv_datasets LIMIT 1", args.direct)
+    return 0 if workspace else 1
 
 if __name__ == "__main__":
     sys.exit(main())
