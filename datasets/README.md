@@ -1,17 +1,13 @@
-# Dataset import contract
+# Original source dataset
 
-Place your authorized original CSV files outside Git tracking. The importer expects these canonical headers, in this order:
+The five uploaded CSVs were inspected: users 10,000; vehicles 3,000; rides 20,000; payments 16,073; ratings 12,000. Total 61,073 records. No duplicate primary identifiers or orphaned foreign keys were detected.
 
-- users.csv: id,name,created_at
-- vehicles.csv: id,category
-- rides.csv: id,user_id,vehicle_id,distance_km,status,started_at
-- payments.csv: id,ride_id,amount,status
-- ratings.csv: id,ride_id,score
+The exact original headers are defined in backend/scripts/ingest.py and database/004_original_dataset_schema.sql. Do not rename or transform the files. Place them in datasets/private/ (ignored by Git). They include potentially personal details and must never be committed to this public repository.
 
-Original source headers have not been recovered; map them to the canonical schema before importing. Dates must be valid PostgreSQL timestamps. Ride status: completed/cancelled/pending. Payment status: paid/pending/failed. Ratings: integer 1–5. Distances and amounts must be nonnegative.
-
-Set INGEST_DATABASE_URL in a private shell with an authorized import role, then from backend run:
+Use the owner or an explicitly authorized import connection only for this one-time import; never use it for the analytics app. Set INGEST_DATABASE_URL privately and run from backend:
 
     python -m scripts.ingest ../datasets/private
 
-All inserts run in one transaction; existing records are not overwritten. No real dataset files have been recovered or imported.
+The transaction streams all five files, verifies row counts, and rejects imports into nonempty tables. The analytics role reads only views excluding names, emails, phones, plates, comments, transaction IDs and precise coordinates. Original timestamps are stored as timezone-naive because the source specifies no timezone.
+
+The source schema is installed on Neon. The actual CSV upload has not yet been run against Neon.
