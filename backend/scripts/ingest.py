@@ -1,4 +1,4 @@
-"""Import a canonical five-file CSV dataset atomically; never use the AI reader."""
+"""Atomically import the five original CSVs into private source tables."""
 import argparse
 import csv
 import os
@@ -7,56 +7,47 @@ import psycopg
 from psycopg import sql
 
 COLUMNS = {
-    "users": ("id", "name", "created_at"),
-    "vehicles": ("id", "category"),
-    "rides": ("id", "user_id", "vehicle_id", "distance_km", "status", "started_at"),
-    "payments": ("id", "ride_id", "amount", "status"),
-    "ratings": ("id", "ride_id", "score"),
+    "users": ("user_id","first_name","last_name","email","phone","city","province","user_type","signup_date","is_active"),
+    "vehicles": ("vehicle_id","driver_id","make","model","year","license_plate","color","is_active"),
+    "rides": ("ride_id","rider_id","driver_id","requested_at","pickup_time","dropoff_time","pickup_latitude","pickup_longitude","dropoff_latitude","dropoff_longitude","distance_km","fare","surge_multiplier","status","cancellation_reason"),
+    "payments": ("payment_id","ride_id","user_id","amount","payment_method","payment_status","transaction_id","payment_time"),
+    "ratings": ("rating_id","ride_id","rider_id","driver_id","rating","comment","rated_at"),
 }
 
 def ingest(directory: Path, dsn: str):
-    # Validate every header before opening a database transaction.
+    expected = {}
+    # Validate all headers and row lengths before opening the transaction.
     for table, columns in COLUMNS.items():
         with (directory / f"{table}.csv").open(encoding="utf-8-sig", newline="") as file:
-            if tuple(next(csv.reader(file), [])) != columns:
+            reader = csv.reader(file)
+            if tuple(next(reader, [])) != columns:
                 raise ValueError(f"{table}.csv: expected columns {columns}")
+            count = 0
+            for row in reader:
+                if len(row) != len(columns):
+                    raise ValueError(f"{table}.csv: malformed row")
+                count += 1
+            expected[table] = count
     counts = {}
     with psycopg.connect(dsn, connect_timeout=10) as conn:
         with conn.cursor() as cur:
-            # One complete dataset only. Lock tables to avoid concurrent imports.
-            cur.execute("LOCK TABLE users, vehicles, rides, payments, ratings IN SHARE ROW EXCLUSIVE MODE")
-            for table in COLUMNS:
-                cur.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table)))
-                if cur.fetchone()[0]:
-                    raise ValueError("Target tables must be empty; no existing records were changed.")
+            cur.execute("LOCK TABLE source_data.users, source_data.vehicles, source_data.rides, source_data.payments, source_data.ratings IN SHARE ROW EXCLUSIVE MODE")
             for table, columns in COLUMNS.items():
-                query = sql.SQL("INSERT INTO {} ({}) OVERRIDING SYSTEM VALUE VALUES ({})").format(
-                    sql.Identifier(table), sql.SQL(",").join(map(sql.Identifier, columns)),
-                    sql.SQL(",").join(sql.Placeholder() for _ in columns))
-                count = 0
+                target = sql.Identifier("source_data", table)
+                cur.execute(sql.SQL("SELECT count(*) FROM {}").format(target))
+                if cur.fetchone()[0]:
+                    raise ValueError("Source tables must be empty; no existing rows were overwritten.")
+                statement = sql.SQL("COPY {} ({}) FROM STDIN WITH (FORMAT CSV, HEADER TRUE)").format(
+                    target, sql.SQL(",").join(map(sql.Identifier, columns)))
+                # Streaming COPY preserves CSV nulls, quoted commas and original identifiers.
                 with (directory / f"{table}.csv").open(encoding="utf-8-sig", newline="") as file:
-                    reader = csv.reader(file)
-                    next(reader)
-                    batch = []
-                    for row in reader:
-                        if len(row) != len(columns):
-                            raise ValueError(f"{table}.csv: malformed record")
-                        batch.append(row)
-                        count += 1
-                        if len(batch) == 1000:
-                            cur.executemany(query, batch)
-                            batch.clear()
-                    if batch:
-                        cur.executemany(query, batch)
-                counts[table] = count
-            # Repair identity sequences after explicit source IDs.
-            for table in COLUMNS:
-                cur.execute("SELECT pg_get_serial_sequence(%s, 'id')", (table,))
-                sequence = cur.fetchone()[0]
-                cur.execute(sql.SQL("SELECT max(id) FROM {}").format(sql.Identifier(table)))
-                maximum = cur.fetchone()[0]
-                if maximum is not None:
-                    cur.execute("SELECT setval(%s::regclass, %s, true)", (sequence, maximum))
+                    with cur.copy(statement) as copy:
+                        while chunk := file.read(65536):
+                            copy.write(chunk)
+                cur.execute(sql.SQL("SELECT count(*) FROM {}").format(target))
+                counts[table] = cur.fetchone()[0]
+                if counts[table] != expected[table]:
+                    raise ValueError(f"{table}: row count mismatch")
     return counts
 
 def main():
@@ -66,7 +57,11 @@ def main():
     dsn = os.environ.get("INGEST_DATABASE_URL")
     if not dsn:
         parser.error("Set INGEST_DATABASE_URL privately using an authorized import role.")
-    print(ingest(args.directory, dsn))
+    try:
+        print(ingest(args.directory, dsn))
+    except psycopg.Error as exc:
+        # PostgreSQL error details can contain source rows; do not print them.
+        parser.exit(1, f"Import failed and was rolled back (SQLSTATE {exc.sqlstate}).\n")
 
 if __name__ == "__main__":
     main()
