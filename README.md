@@ -13,9 +13,9 @@ The SQL analyst uses Gemini to generate SQL, validates its AST, and executes it 
 
 Requirements: Python 3.12, Docker Compose, a Gemini API key and an available Gemini model identifier.
 
-1. Run `docker compose up -d db` from the repository root.
+1. Set `DATAHELM_READER_PASSWORD` in your shell to a unique local development password, then run `docker compose up -d db` from the repository root.
 2. Enter `backend`, create a virtual environment, activate it, and run `python -m pip install -r requirements.txt`.
-3. Copy `.env.example` to `.env`. Set GOOGLE_API_KEY, GEMINI_MODEL and APP_TOKEN (generate a random token using `python -c "import secrets; print(secrets.token_urlsafe(32))"`).
+3. Copy `.env.example` to `.env`. Set DATABASE_URL (with the local reader password, URL-encoded), GOOGLE_API_KEY, GEMINI_MODEL and APP_TOKEN (generate a random token using `python -c "import secrets; print(secrets.token_urlsafe(32))"`).
 4. Run `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`.
 5. Open http://127.0.0.1:8000, enter the application token, and ask "What is the total paid revenue?" or upload a UTF-8 CSV.
 
@@ -39,3 +39,7 @@ Local database passwords are demonstration-only. For a hosted installation provi
 ## Release status
 
 The core source is implemented; live Gemini, PostgreSQL and browser end-to-end verification are pending. The CSV agent profiles data but does not persist transformed datasets. Multi-user identity, persistent chat history, advanced ETL, dependency locking, deployment and security review are not implemented. No production-readiness claim is made.
+
+## Hosted Neon database
+
+The schema has been installed on `datahelmai_db`. See [database setup](database/README.md). Configure the hosted connection privately after provisioning a restricted login; live application connectivity remains unverified.
