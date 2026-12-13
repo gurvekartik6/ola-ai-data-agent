@@ -3,6 +3,7 @@ import json
 import pandas as pd
 import streamlit as st
 from api_client import request,ApiError
+from ui import navigate,status_call
 
 def choose_dataset(token,key):
     sources=request("/api/datasets",token=token)
@@ -38,21 +39,25 @@ def datasets(token):
     st.title("Datasets")
     st.write("Upload any UTF-8 CSV with a header row. Your files are private to your account.")
     st.caption("Limits: 20 MB, 100,000 data records, 100 columns, 2 million cells per file; 10 datasets and 60 MB per account. Larger accepted files are processed in chunks.")
-    with st.form("dataset_upload",clear_on_submit=True):
+    with st.form("dataset_upload",clear_on_submit=True,border=True):
         file=st.file_uploader("Select CSV",type=["csv"])
         name=st.text_input("Dataset name (optional)",max_chars=150)
         delimiter=st.selectbox("Delimiter",["Comma","Semicolon","Tab","Pipe"])
-        submit=st.form_submit_button("Upload and inspect",type="primary")
+        submit=st.form_submit_button("Upload and inspect",type="primary",width="stretch",icon=":material/upload_file:")
     if submit:
         if file is None:
             st.warning("Select a CSV file first.")
         else:
             try:
-                with st.spinner("Extracting columns, validating records and saving chunks..."):
-                    result=request("/api/datasets",method="POST",token=token,
+                with st.status("Processing CSV...",expanded=True) as status:
+                    st.write("Validating records, detecting types and saving chunks")
+                    result=request("/api/datasets",method="POST",token=token,loading=False,
                         data={"name":name.strip() or file.name[:150],"delimiter":{"Comma":",","Semicolon":";","Tab":"\t","Pipe":"|"}[delimiter]},
                         files={"file":(file.name,file.getvalue(),"text/csv")})
+                    status.update(label="CSV imported",state="complete",expanded=False)
                 st.session_state["active_dataset"]=result["id"]
+                st.session_state.pop("dataset_explorer",None)
+                st.session_state.pop("draft_dataset",None)
                 st.session_state["uploaded_notice"]="Dataset imported successfully."
                 st.rerun()
             except ApiError as exc:
@@ -69,6 +74,14 @@ def datasets(token):
         return
     st.divider()
     st.subheader("Dataset profile")
+    def start_analysis():
+        st.session_state["active_dataset"]=selected
+        st.session_state.pop("active_thread",None)
+        st.session_state.pop("draft_dataset",None)
+        st.session_state.pop("failed_question",None)
+        st.session_state.pop("pending_prompt",None)
+        navigate("chat")
+    st.button("Analyze in new chat",type="primary",icon=":material/chat:",on_click=start_analysis)
     metadata=result["dataset"]["metadata"]
     show_profile(metadata)
     st.subheader("Preview (first 10 records)")
@@ -85,6 +98,8 @@ def datasets(token):
             try:
                 request("/api/datasets/"+selected,method="DELETE",token=token)
                 st.session_state.pop("active_dataset",None)
+                st.session_state.pop("active_thread",None)
+                st.session_state.pop("draft_dataset",None)
                 st.rerun()
             except ApiError as exc:
                 st.error(str(exc))
