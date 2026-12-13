@@ -1,24 +1,28 @@
-"""No-provider fallback for common CSV questions and explicit read-only SQL."""
+"""Deterministic, deliberately narrow local planner; reject ambiguous questions."""
 import re
 
 def plan(question,columns):
     q=question.strip()
-    lower=q.lower()
-    if lower.startswith("select "):
+    if re.match(r"(?i)^select\b",q):
         return {"route":"sql","sql":q}
-    if any(w in lower for w in ("missing","quality","profile","column","schema","null","overview")):
+    text=re.sub(r"\s+"," ",q.lower().strip(" ?."))
+    if text in {"summarize data quality and missing values","describe the dataset columns","show missing values","profile dataset","summarize dataset","dataset overview","show schema","show data quality"}:
         return {"route":"profile","sql":""}
-    if any(w in lower for w in ("count","how many","number of","records","rows")) and " by " not in lower:
+    if re.fullmatch(r"(?:how many (?:rows|records)(?: are there)?|(?:count|total number of) (?:all )?(?:rows|records)|count the records)",text):
         return {"route":"sql","sql":"SELECT COUNT(*) AS total_records FROM data"}
-    if lower.startswith(("show first","preview","sample")):
+    preview=re.fullmatch(r"(?:show (?:the )?first|preview) (\d+) (?:rows|records)",text)
+    if preview:
+        n=min(max(int(preview.group(1)),1),200)
+        return {"route":"sql","sql":f"SELECT * FROM data LIMIT {n}"}
+    if text in {"preview","sample","show preview"}:
         return {"route":"sql","sql":"SELECT * FROM data LIMIT 10"}
-    names={c["name"]:c for c in columns}
-    normalized=re.sub(r"[^a-z0-9_]+"," ",lower)
-    def mentioned(name):
-        return re.search(r"\b"+re.escape(name.replace("_"," "))+r"\b",normalized) or re.search(r"\b"+re.escape(name)+r"\b",normalized)
-    selected=[name for name,c in names.items() if mentioned(name) and c["type"] in {"INTEGER","REAL"}]
-    agg=next((func for words,func in [(("average","mean"),"AVG"),(("sum","total"),"SUM"),(("maximum","highest"),"MAX"),(("minimum","lowest"),"MIN")] if any(w in lower for w in words)),None)
-    if agg and len(selected)==1 and " by " not in lower:
-        name=selected[0]
-        return {"route":"sql","sql":f'SELECT {agg}("{name}") AS {agg.lower()}_{name} FROM data'}
-    raise ValueError("Built-in analysis supports profiling, counts, previews and simple single-column aggregates. Use explicit read-only SQL or configure a local model for broader questions.")
+    match=re.fullmatch(r"(?:show |calculate |what is )?(?:the )?(sum|total|average|mean|minimum|maximum|min|max)(?: of)? (.+)",text)
+    if match:
+        op,target=match.groups()
+        target=target.strip().replace(" ","_")
+        matches=[c["name"] for c in columns if target==c["name"].lower() and c["type"] in {"INTEGER","REAL"}]
+        if len(matches)==1 and re.fullmatch(r"[a-z_][a-z0-9_]{0,62}",matches[0]):
+            name=matches[0]
+            fn={"sum":"SUM","total":"SUM","average":"AVG","mean":"AVG","min":"MIN","minimum":"MIN","max":"MAX","maximum":"MAX"}[op]
+            return {"route":"sql","sql":f'SELECT {fn}("{name}") AS {fn.lower()}_value FROM data'}
+    raise ValueError("Built-in mode supports dataset profiles, record counts, previews, single-column aggregates and explicit read-only SQL.")
