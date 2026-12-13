@@ -21,7 +21,7 @@ def main():
             headers = {"Authorization":"Bearer " + login.json()["token"]}
             checks = [("GET","/api/live",200,False),("GET","/api/ready",200,False),
                       ("GET","/api/session",401,False),("GET","/api/session",200,True),
-                      ("GET","/api/dashboard",200,True),("GET","/api/conversations",200,True)]
+                      ("GET","/api/dashboard",200,True),("GET","/api/datasets",200,True),("GET","/api/conversations",200,True)]
             if args.with_gemini:
                 checks.append(("POST","/api/ai/check",200,True))
             try:
