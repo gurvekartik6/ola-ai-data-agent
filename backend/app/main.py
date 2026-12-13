@@ -29,7 +29,7 @@ async def invalid_request(request, exc):
 
 @app.exception_handler(DatabaseError)
 async def database_error(request, exc):
-    log.warning("Database operation failed")
+    log.warning("Database operation failed: type=%s SQLSTATE=%s", type(exc).__name__, exc.sqlstate or "unavailable")
     return JSONResponse(status_code=503, content={"detail": "Database temporarily unavailable."})
 
 class Question(BaseModel):
@@ -42,15 +42,23 @@ def live():
 
 @app.get("/api/ready")
 def ready():
-    try:
-        with connect() as conn:
-            conn.execute("SELECT 1 FROM analytics.rides LIMIT 1")
-        with workspace_connect() as conn:
-            conn.execute("SELECT 1 FROM workspace.accounts LIMIT 1")
-        return {"status": "ready"}
-    except Exception:
-        log.warning("Database readiness check failed")
-        raise HTTPException(503, "Database unavailable.")
+    checks = {}
+    for name, connection, query in (
+        ("analytics", connect, "SELECT 1 FROM analytics.rides LIMIT 1"),
+        ("workspace", workspace_connect, "SELECT 1 FROM workspace.accounts LIMIT 1"),
+    ):
+        try:
+            with connection() as conn:
+                conn.execute(query)
+            checks[name] = "ready"
+        except Exception as exc:
+            log.warning("Database readiness check failed: component=%s type=%s SQLSTATE=%s",
+                        name, type(exc).__name__, getattr(exc, "sqlstate", None) or "unavailable")
+            checks[name] = "unavailable"
+    healthy = all(value == "ready" for value in checks.values())
+    return JSONResponse(status_code=200 if healthy else 503,
+                        content={"status": "ready" if healthy else "unavailable", "checks": checks})
+
 
 @app.post("/api/analyze")
 def analyze(body: Question, user: User):
