@@ -1,23 +1,17 @@
-"""Suggest a chart using only result-column names and numeric type information."""
-import json
+"""Choose a chart deterministically without spending an additional model request."""
 from decimal import Decimal
-from app.llm import generate
+import re
 
 def chart_for(rows):
-    if not rows or len(rows)<2:
+    if len(rows)<2 or len(rows)>50:
         return None
     columns=list(rows[0])
-    numeric=[c for c in columns if all(r.get(c) is None or isinstance(r[c],(int,float,Decimal)) and not isinstance(r[c],bool) for r in rows)
-             and any(r.get(c) is not None for r in rows)]
-    dimensions=[c for c in columns if c not in numeric]
-    if not numeric or not dimensions:
-        return None
-    # The model chooses a chart specification, not executable plotting code.
-    try:
-        spec=json.loads(generate("Return JSON only with kind (bar or line), x and y. Choose from the supplied columns.",
-            json.dumps({"dimensions":dimensions,"numeric":numeric})))
-        if spec.get("kind") in {"bar","line"} and spec.get("x") in dimensions and spec.get("y") in numeric:
-            return {k:spec[k] for k in ("kind","x","y")}
-    except Exception:
-        pass
-    return {"kind":"bar","x":dimensions[0],"y":numeric[0]}
+    numeric=[c for c in columns if all(r.get(c) is None or isinstance(r[c],(int,float,Decimal)) and not isinstance(r[c],bool) for r in rows) and any(r.get(c) is not None for r in rows)]
+    for x in columns:
+        if x in numeric or not all(isinstance(r.get(x),str) and len(r[x])<=100 for r in rows):
+            continue
+        if len({r[x] for r in rows})!=len(rows) or not numeric:
+            continue
+        date_axis=all(re.fullmatch(r"\d{4}-\d{2}(?:-\d{2})?",r[x]) for r in rows)
+        return {"kind":"line" if date_axis else "bar","x":x,"y":numeric[0]}
+    return None
