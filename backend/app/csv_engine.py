@@ -98,6 +98,8 @@ def ingest_stream(binary, delimiter, write_chunk):
                 elif detected=="REAL" and col["type"]=="INTEGER":
                     col["type"]="REAL"
             estimated=len(json.dumps(values,ensure_ascii=False).encode("utf-8"))+2
+            if estimated>CHUNK_BYTES:
+                raise ValueError(f"Record {rows} exceeds the maximum chunk size.")
             if len(chunk)>=CHUNK_ROWS or byte_estimate+estimated>CHUNK_BYTES:
                 flush()
             chunk.append(values)
@@ -144,10 +146,13 @@ def safe_query(metadata,chunks,statement):
             conn.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH,16_000)
             conn.setlimit(sqlite3.SQLITE_LIMIT_COLUMN,150)
             conn.setlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH,100)
+            read_data=False
             def authorize(action,arg1,arg2,db,trigger):
+                nonlocal read_data
                 if action==sqlite3.SQLITE_SELECT:
                     return sqlite3.SQLITE_OK
-                if action==sqlite3.SQLITE_READ and arg1=="data" and db=="main":
+                if action==sqlite3.SQLITE_READ and arg1=="data" and db in {"main",None}:
+                    read_data=True
                     return sqlite3.SQLITE_OK
                 if action==sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() in FUNCTIONS:
                     return sqlite3.SQLITE_OK
@@ -157,7 +162,11 @@ def safe_query(metadata,chunks,statement):
             conn.set_progress_handler(lambda:int(time.monotonic()>deadline),1000)
             bounded="SELECT * FROM (\n"+statement+"\n) AS result LIMIT 201"
             cursor=conn.execute(bounded)
+            if not read_data:
+                raise ValueError("Query must reference the uploaded dataset.")
             names=[d[0] for d in cursor.description]
+            if len(names)!=len(set(names)):
+                raise ValueError("Query output columns must have unique aliases.")
             output=[]
             size=0
             truncated=False
@@ -173,7 +182,7 @@ def safe_query(metadata,chunks,statement):
                     break
                 output.append(record)
             return {"sql":statement,"rows":output,"truncated":truncated,"analyzed_rows":loaded}
-        except (sqlite3.Error,OverflowError,ValueError) as exc:
+        except (sqlite3.Error,OverflowError,ValueError,TypeError) as exc:
             raise ValueError("Query was invalid, exceeded a resource limit, or used a forbidden operation.") from exc
         finally:
             conn.close()
