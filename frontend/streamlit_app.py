@@ -15,6 +15,7 @@ def new_chat():
     st.session_state.pop("draft_dataset",None)
     st.session_state.pop("pending_prompt",None)
     st.session_state.pop("failed_question",None)
+    st.session_state.pop("history_limit",None)
     navigate("chat")
 
 def open_thread(thread):
@@ -37,7 +38,9 @@ if not token:
     st.stop()
 
 try:
-    user=request("/api/auth/me",token=token,loading="Checking session...")
+    shell=request("/api/workspace/bootstrap",token=token,loading="Opening workspace...")
+    user=shell["user"]
+    history=shell["conversations"]
 except ApiError as exc:
     if exc.status==401:
         st.session_state.clear()
@@ -61,19 +64,14 @@ with st.sidebar:
     st.divider()
     st.caption("CONVERSATIONS")
     search=st.text_input("Search conversations",placeholder="Search chats",label_visibility="collapsed",key="chat_search")
-    try:
-        history=request("/api/conversations",token=token,loading="Loading conversations...")
-        for thread in history:
-            if search.casefold() not in thread["title"].casefold():
-                continue
-            st.button(thread["title"],key="history_"+thread["id"],width="stretch",
-                type="secondary" if thread["id"]==st.session_state.get("active_thread") else "tertiary",
-                icon=":material/chat_bubble_outline:",on_click=open_thread,args=(thread,))
-        if not history:
-            st.caption("Your conversations will appear here.")
-    except ApiError as exc:
-        history=[]
-        st.caption(str(exc))
+    for thread in history:
+        if search.casefold() not in thread["title"].casefold():
+            continue
+        st.button(thread["title"],key="history_"+thread["id"],width="stretch",
+            type="secondary" if thread["id"]==st.session_state.get("active_thread") else "tertiary",
+            icon=":material/chat_bubble_outline:",on_click=open_thread,args=(thread,))
+    if not history:
+        st.caption("Your conversations will appear here.")
     st.divider()
     nav_button("Account","account",":material/person:")
     nav_button("System status","status",":material/monitor_heart:")
@@ -91,6 +89,6 @@ with st.sidebar:
         navigate("login")
         st.rerun()
 if st.session_state["page"]=="chat":
-    analyst(token,history)
+    analyst(token,history,shell["datasets"],shell["config"])
 else:
     pages[st.session_state["page"]](token)

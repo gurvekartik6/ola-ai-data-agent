@@ -1,7 +1,7 @@
 """Conversations are owned by one account and pinned to one immutable CSV dataset."""
 from typing import Annotated
 from uuid import UUID,uuid4
-from fastapi import APIRouter,Depends,HTTPException
+from fastapi import APIRouter,Depends,HTTPException,Query
 from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel,Field
@@ -41,17 +41,19 @@ def require_conversation(conn,conversation_id,account_id):
     return row
 
 @router.get("/{conversation_id}")
-def messages(conversation_id:UUID,user:User):
+def messages(conversation_id:UUID,user:User,limit:Annotated[int,Query(ge=1,le=100)]=12):
     with scoped(user["id"]) as conn:
         require_conversation(conn,conversation_id,user["id"])
         return conn.execute("""SELECT id,question,result,created_at FROM
             (SELECT id,question,result,created_at FROM workspace.messages WHERE conversation_id=%s
-             ORDER BY created_at DESC,id DESC LIMIT 100) recent ORDER BY created_at,id""",(conversation_id,)).fetchall()
+             ORDER BY created_at DESC,id DESC LIMIT %s) recent ORDER BY created_at,id""",(conversation_id,limit)).fetchall()
 
-def context_for(account_id,conversation_id):
+def context_for(account_id,conversation_id,include_history=True):
     with scoped(account_id) as conn:
         thread=require_conversation(conn,conversation_id,account_id)
         dataset=require_dataset(conn,account_id,thread["dataset_id"])
+        if not include_history:
+            return dataset,[]
         turns=conn.execute("""SELECT question,result->>'sql' AS sql FROM workspace.messages
             WHERE conversation_id=%s ORDER BY created_at DESC,id DESC LIMIT 4""",(conversation_id,)).fetchall()
         # Only prior questions and bounded SQL are sent to the model, never result rows.

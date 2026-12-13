@@ -2,6 +2,8 @@
 .env.*
 !.env.example
 .venv/
+venv/
+.vscode/
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -15,4 +17,6 @@ dist/
 *.sqlite
 *.sqlite3
 /datasets/
+*.sqlite-wal
+*.sqlite-shm
 .streamlit/secrets.toml

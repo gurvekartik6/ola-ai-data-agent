@@ -24,9 +24,12 @@ class AgentState(TypedDict,total=False):
 
 def supervisor(state:AgentState):
     columns=state["dataset"]["metadata"]["columns"]
-    if get_settings().ai_provider=="builtin":
+    try:
+        # Exact, context-independent requests do not need a model call.
         response=Plan.model_validate(plan(state["question"],columns))
-    else:
+    except ValueError:
+        if get_settings().ai_provider=="builtin":
+            raise
         payload=json.dumps({"question":state["question"],"prior_turns":state.get("history",[]),
             "table":"data","columns":[{"name":c["name"],"original":c["original"],"type":c["type"]} for c in columns]},ensure_ascii=False)
         response=Plan.model_validate_json(generate(

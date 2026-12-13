@@ -5,9 +5,7 @@ import json
 import math
 import re
 import sqlite3
-import tempfile
 import time
-from pathlib import Path
 
 MAX_BYTES = 20_000_000
 MAX_ROWS = 100_000
@@ -114,75 +112,83 @@ def ingest_stream(binary, delimiter, write_chunk):
     finally:
         text.detach()
 
-def safe_query(metadata,chunks,statement):
-    """Load only the selected dataset into a temporary SQLite database.
-
-    The query operates on ALL chunks together, not on independently sampled
-    chunk results. SQLite's authorizer is the execution trust boundary.
-    """
-    if not isinstance(statement,str) or len(statement)>12000:
-        raise ValueError("Invalid SQL length.")
-    statement=statement.strip().removesuffix(";").strip()
-    if not re.match(r"(?is)^select\b",statement):
-        raise ValueError("Only a SELECT query is allowed.")
+def materialize(metadata, chunks, path):
+    """Build a disposable database from all chunks exactly once per cache miss."""
     cols=metadata["columns"]
     if not cols or any(not NAME.fullmatch(c["name"]) or c["type"] not in {"TEXT","INTEGER","REAL"} for c in cols):
         raise ValueError("Invalid stored schema.")
-    with tempfile.TemporaryDirectory(prefix="datahelm-") as directory:
-        conn=sqlite3.connect(str(Path(directory)/"analysis.sqlite"))
-        try:
-            conn.execute("PRAGMA temp_store=FILE")
-            conn.execute("CREATE TABLE data ("+",".join('"'+c["name"]+'" '+c["type"] for c in cols)+")")
-            insert="INSERT INTO data VALUES ("+",".join("?" for _ in cols)+")"
-            loaded=0
-            for chunk in chunks:
-                conn.executemany(insert,chunk)
-                loaded+=len(chunk)
-            if loaded!=metadata["row_count"]:
-                raise ValueError("Dataset integrity check failed.")
-            conn.commit()
-            conn.execute("PRAGMA query_only=ON")
-            conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH,2_000_000)
-            conn.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH,16_000)
-            conn.setlimit(sqlite3.SQLITE_LIMIT_COLUMN,150)
-            conn.setlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH,100)
-            read_data=False
-            def authorize(action,arg1,arg2,db,trigger):
-                nonlocal read_data
-                if action==sqlite3.SQLITE_SELECT:
-                    return sqlite3.SQLITE_OK
-                if action==sqlite3.SQLITE_READ and arg1=="data" and db in {"main",None}:
-                    read_data=True
-                    return sqlite3.SQLITE_OK
-                if action==sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() in FUNCTIONS:
-                    return sqlite3.SQLITE_OK
-                return sqlite3.SQLITE_DENY
-            conn.set_authorizer(authorize)
-            deadline=time.monotonic()+5
-            conn.set_progress_handler(lambda:int(time.monotonic()>deadline),1000)
-            bounded="SELECT * FROM (\n"+statement+"\n) AS result LIMIT 201"
-            cursor=conn.execute(bounded)
-            if not read_data:
-                raise ValueError("Query must reference the uploaded dataset.")
-            names=[d[0] for d in cursor.description]
-            if len(names)!=len(set(names)):
-                raise ValueError("Query output columns must have unique aliases.")
-            output=[]
-            size=0
-            truncated=False
-            for row in cursor:
-                if len(output)>=MAX_RESULTS:
-                    truncated=True
-                    break
-                record=dict(zip(names,row))
-                encoded=json.dumps(record,ensure_ascii=False,allow_nan=False)
-                size+=len(encoded.encode("utf-8"))
-                if size>MAX_RESULT_BYTES:
-                    truncated=True
-                    break
-                output.append(record)
-            return {"sql":statement,"rows":output,"truncated":truncated,"analyzed_rows":loaded}
-        except (sqlite3.Error,OverflowError,ValueError,TypeError) as exc:
-            raise ValueError("Query was invalid, exceeded a resource limit, or used a forbidden operation.") from exc
-        finally:
-            conn.close()
+    conn=sqlite3.connect(str(path))
+    try:
+        # Disposable cache; source data remains durable in Neon.
+        conn.execute("PRAGMA page_size=4096")
+        conn.execute("PRAGMA max_page_count=16384")
+        conn.execute("PRAGMA synchronous=OFF")
+        conn.execute("CREATE TABLE data ("+",".join('"'+c["name"]+'" '+c["type"] for c in cols)+")")
+        insert="INSERT INTO data VALUES ("+",".join("?" for _ in cols)+")"
+        loaded=0
+        for chunk in chunks:
+            conn.executemany(insert,chunk)
+            loaded+=len(chunk)
+        if loaded!=metadata["row_count"]:
+            raise ValueError("Dataset integrity check failed.")
+        conn.commit()
+    except sqlite3.Error as exc:
+        raise ValueError("Dataset materialization failed or exceeded cache capacity.") from exc
+    finally:
+        conn.close()
+
+def execute_query(metadata,path,statement):
+    """Fresh read-only connection to the already materialized dataset."""
+    if not isinstance(statement,str) or len(statement)>12000:
+        raise ValueError("Invalid SQL length.")
+    statement=statement.strip().removesuffix(";").strip()
+    if not re.match(r"(?is)^select\\b",statement):
+        raise ValueError("Only a SELECT query is allowed.")
+    conn=sqlite3.connect(path.resolve().as_uri()+"?mode=ro&immutable=1",uri=True)
+    try:
+        conn.execute("PRAGMA temp_store=FILE")
+        conn.execute("PRAGMA query_only=ON")
+        conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH,2_000_000)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH,16_000)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_COLUMN,150)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH,100)
+        read_data=False
+        def authorize(action,arg1,arg2,db,trigger):
+            nonlocal read_data
+            if action==sqlite3.SQLITE_SELECT:
+                return sqlite3.SQLITE_OK
+            if action==sqlite3.SQLITE_READ and arg1=="data" and db in {"main",None}:
+                read_data=True
+                return sqlite3.SQLITE_OK
+            if action==sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() in FUNCTIONS:
+                return sqlite3.SQLITE_OK
+            return sqlite3.SQLITE_DENY
+        conn.set_authorizer(authorize)
+        deadline=time.monotonic()+5
+        conn.set_progress_handler(lambda:int(time.monotonic()>deadline),1000)
+        bounded="SELECT * FROM (\n"+statement+"\n) AS result LIMIT 201"
+        cursor=conn.execute(bounded)
+        if not read_data:
+            raise ValueError("Query must reference the uploaded dataset.")
+        names=[d[0] for d in cursor.description]
+        if len(names)!=len(set(names)):
+            raise ValueError("Query output columns must have unique aliases.")
+        output=[]
+        size=0
+        truncated=False
+        for row in cursor:
+            if len(output)>=MAX_RESULTS:
+                truncated=True
+                break
+            record=dict(zip(names,row))
+            encoded=json.dumps(record,ensure_ascii=False,allow_nan=False)
+            size+=len(encoded.encode("utf-8"))
+            if size>MAX_RESULT_BYTES:
+                truncated=True
+                break
+            output.append(record)
+        return {"sql":statement,"rows":output,"truncated":truncated,"analyzed_rows":metadata["row_count"]}
+    except (sqlite3.Error,OverflowError,ValueError,TypeError) as exc:
+        raise ValueError("Query was invalid, exceeded a resource limit, or used a forbidden operation.") from exc
+    finally:
+        conn.close()

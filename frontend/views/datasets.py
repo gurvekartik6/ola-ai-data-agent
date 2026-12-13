@@ -3,7 +3,7 @@ import json
 import pandas as pd
 import streamlit as st
 from api_client import request,ApiError
-from ui import navigate,status_call
+from ui import navigate
 
 def choose_dataset(token,key):
     sources=request("/api/datasets",token=token)
@@ -80,6 +80,7 @@ def datasets(token):
         st.session_state.pop("draft_dataset",None)
         st.session_state.pop("failed_question",None)
         st.session_state.pop("pending_prompt",None)
+        st.session_state.pop("history_limit",None)
         navigate("chat")
     st.button("Analyze in new chat",type="primary",icon=":material/chat:",on_click=start_analysis)
     metadata=result["dataset"]["metadata"]

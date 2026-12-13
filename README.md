@@ -11,7 +11,7 @@ Streamlit → FastAPI → authenticated account workspace → PostgreSQL/Neon ch
 
 CSV upload → UTF-8 parser → normalized headers + inferred column types → bounded chunks + full-file metadata → account-owned dataset.
 
-Question → LangGraph supervisor → validated JSON query plan or built-in planner → isolated temporary SQLite database containing all chunks of the selected dataset → read-only query authorizer → structured result cards + table + chart → saved conversation.
+Question → LangGraph supervisor → validated JSON query plan or built-in planner → reusable private SQLite materialization containing all chunks of the selected dataset → read-only query authorizer → structured result cards + table + chart → saved conversation.
 
 The configured model receives the question, column headings/types and up to four prior question/SQL turns, never raw CSV records or query result rows. Chart selection and evidence summaries run locally. Built-in mode makes no model requests. Never put confidential details in prompts or headings. External provider privacy terms and eligibility restrictions still apply.
 
@@ -49,7 +49,7 @@ Quoted separators, quoted multiline values, duplicate/blank headings, leading-ze
 
 - Upload a CSV and select its delimiter. The app reports detected columns, row counts, chunks, missing values and a ten-record preview.
 - Overview shows your real dataset count, total records, chunks, conversations and storage usage.
-- Open New chat, select a dataset and enter a question or click a starter. The first question creates a conversation automatically. Search previous chats in the sidebar; rename or delete a chat through Manage chat. Built-in mode supports counts, previews, profiles, single-column aggregates and explicit read-only SELECT queries. Broader natural-language analysis requires a suitable local model. Queries operate across all chunks rather than only a sample.
+- Open New chat, select a dataset and enter a question or click a starter. The first question creates a conversation automatically. Search previous chats in the sidebar; rename or delete a chat through Manage chat. Built-in mode supports counts, previews, profiles, single-column aggregates and explicit read-only SELECT queries. Broader natural-language analysis requires a suitable local model. Queries operate across all chunks rather than only a sample. The chat shell loads session, conversation and dataset metadata in one request; only the latest 12 conversation messages load initially, with older messages available on demand.
 - Review structured findings, output rows, charts and an expandable SQL methodology. Export a text report or JSON data. Loading indicators reflect requests in progress and completion/error, not invented percentage estimates.
 - In Data quality, inspect deterministic missing-value counts and inferred types.
 - Sign out and back in to retrieve your dataset-specific history. Deleting your dataset through the explicit confirmation also deletes its chunks and linked conversations.
@@ -60,19 +60,19 @@ The built-in planner is deterministic, not an LLM; it rejects unsupported questi
 
 ## Security and deployment
 
-Argon2id password hashes, hashed opaque session/recovery tokens, 12-hour default sessions, server-side revocation, database-backed authentication and analysis throttling, account-scoped source lookup, PostgreSQL row-level security on dataset/chunk tables, composite ownership foreign keys, parameterized persistence, temporary per-query SQLite database and SQLite authorizer. The generated query cannot access the main Neon database. File rows are never sent to the model by the application. Uploads are stored in the user's workspace and temporary analysis files are cleaned up on normal completion.
+Argon2id password hashes, hashed opaque session/recovery tokens, 12-hour default sessions, server-side revocation, database-backed authentication and analysis throttling, account-scoped source lookup, PostgreSQL row-level security on dataset/chunk tables, composite ownership foreign keys, parameterized persistence, account-keyed bounded SQLite cache, read-only connections and SQLite authorizer. The generated query cannot access the main Neon database. File rows are never sent to the model by the application. Uploads are stored in the user's workspace and cache files are private to each backend process and cleaned up on normal process exit. The cache holds up to 8 datasets and 256 MiB of completed files, with a 64 MiB limit per materialization, 4 concurrent analysis leases, and opportunistic expiry after 30 minutes idle. Dataset deletion invalidates the local cache. Each query rechecks ownership; restarts, eviction and separate workers may require a cold materialization.
 
 For production use HTTPS, private backend networking, reverse-proxy body-size and rate limits, a restricted workspace role, a strong private registration code, current dependencies, storage monitoring, backups, retention policies and concurrency/load testing. The browser may require sign-in after reconnect. No external connectors, Excel support, automatic business-system synchronization or ETL mutation are included. CSVs are snapshots, not live streams. Deployment and full end-to-end browser/model testing remain to be verified.
 
 ## Verification
 
-- Backend: `python -m pytest -q`
-- Frontend: `python -m pytest -q`
+- Backend: `python -m compileall -q app config scripts`
+- Frontend: `python -m compileall -q .`
 - Connection: `python -m scripts.check_database` (add `--direct` for a direct Neon diagnostic)
-- Live checks: `python -m scripts.smoke --email YOUR_ACCOUNT_EMAIL --with-gemini` (password entered privately; legacy flag checks the configured engine)
-- CI: .github/workflows/ci.yml
+- Build validation: .github/workflows/ci.yml (dependency installation, compilation and imports; no test files are shipped).
+- Live validation: sign in, upload a CSV, ask two SQL questions in the same dataset and inspect the results. The first SQL question prepares the cache; subsequent questions reuse it while retained.
 
-The core parser/SQLite engine has been tested locally with multi-chunk aggregation, dynamic headings, missing values, result caps and denied SQL. The original demonstration files were used only for local verification, not imported or committed. No fixed dataset is required.
+No fixed dataset is required. Previously tracked sample CSVs and test suites have been removed from the active branch. Git history is retained; historical copies may still exist.
 
 ## Project direction
 

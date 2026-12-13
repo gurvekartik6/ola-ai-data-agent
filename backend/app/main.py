@@ -10,7 +10,7 @@ from pydantic import BaseModel,Field
 from app.auth.router import router as auth_router,current_user,rate_limit
 from app.auth.database import workspace_connect
 from app.csv_router import router as csv_router
-from app.csv_store import list_datasets,scoped
+from app.csv_store import list_datasets,scoped,dataset_summaries
 from app.workspace import router as workspace_router,context_for,save_result
 from app.agents.data_agent import run_agent
 from app.llm import generate
@@ -81,7 +81,7 @@ def analyze(body:Question,user:User):
     if not body.question.strip():
         raise HTTPException(422,"Enter an analytical question.")
     rate_limit("analysis:"+str(user["id"]),30)
-    dataset,history=context_for(user["id"],body.conversation_id)
+    dataset,history=context_for(user["id"],body.conversation_id,include_history=get_settings().ai_provider!="builtin")
     try:
         result=run_agent(body.question.strip(),user["id"],dataset,history)
         save_result(body.conversation_id,user["id"],body.question.strip(),result)
@@ -94,12 +94,24 @@ def analyze(body:Question,user:User):
         raise HTTPException(422,"Analysis could not be completed. Check your question, dataset columns and active analysis mode.")
     except Exception as exc:
         log.warning("Analysis failed: type=%s",type(exc).__name__)
-        raise HTTPException(502,"Analysis unavailable. Check Gemini configuration or try again.")
+        raise HTTPException(502,"Analysis unavailable. Check the configured analysis engine or try again.")
+
+def model_config():
+    s=get_settings()
+    return {"provider":s.ai_provider,"model":s.local_model if s.ai_provider=="ollama" else s.gemini_model if s.ai_provider=="gemini" else None}
 
 @app.get("/api/ai/config",dependencies=[Depends(current_user)])
 def ai_config():
-    s=get_settings()
-    return {"provider":s.ai_provider,"model":s.local_model if s.ai_provider=="ollama" else s.gemini_model if s.ai_provider=="gemini" else None}
+    return model_config()
+
+@app.get("/api/workspace/bootstrap")
+def bootstrap(user:User):
+    """One authenticated round trip for the workspace shell and chat metadata."""
+    with scoped(user["id"]) as conn:
+        datasets=dataset_summaries(conn,user["id"])
+        history=conn.execute("""SELECT id,title,dataset_id,created_at FROM workspace.conversations
+            WHERE account_id=%s AND dataset_id IS NOT NULL ORDER BY created_at DESC LIMIT 100""",(user["id"],)).fetchall()
+    return {"user":user,"datasets":datasets,"conversations":history,"config":model_config()}
 
 @app.post("/api/ai/check",dependencies=[Depends(current_user)])
 def ai_check():

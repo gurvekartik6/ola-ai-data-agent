@@ -1,5 +1,4 @@
 """Provider boundary: local model support; external service only for eligible deployments."""
-import json
 import httpx
 from config.settings import get_settings
 

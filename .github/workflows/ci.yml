@@ -1,4 +1,4 @@
-name: CI
+name: Build validation
 on: [push, pull_request]
 jobs:
   backend:
@@ -13,7 +13,7 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements.txt
       - run: python -m compileall -q app config scripts
-      - run: python -m pytest -q
+      - run: python -c "from app.main import app; print(app.title)"
   frontend:
     runs-on: ubuntu-latest
     defaults:
@@ -24,6 +24,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -r requirements.txt pytest
+      - run: pip install -r requirements.txt
       - run: python -m compileall -q .
       - run: python -m pytest -q

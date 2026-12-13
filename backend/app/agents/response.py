@@ -1,5 +1,4 @@
 """Produce evidence-based response sections without sending result rows to a model."""
-import re
 
 def label(value):
     return str(value).replace("_"," ").strip().capitalize()

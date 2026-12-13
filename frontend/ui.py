@@ -1,5 +1,4 @@
 """Shared styling, navigation and request status components."""
-from contextlib import contextmanager
 import streamlit as st
 
 def theme():
@@ -92,11 +91,6 @@ def public_nav():
         with join:
             st.button("Get started",key="nav_register",type="primary",width="stretch",on_click=navigate,args=("register",))
 
-@contextmanager
-def busy(label):
-    with st.spinner(label,show_time=True):
-        yield
-
 def status_call(label,action):
     with st.status(label,expanded=True) as status:
         try:
@@ -107,6 +101,3 @@ def status_call(label,action):
         status.update(label="Completed",state="complete",expanded=False)
         return result
 
-def page_header(title,description):
-    st.title(title)
-    st.caption(description)

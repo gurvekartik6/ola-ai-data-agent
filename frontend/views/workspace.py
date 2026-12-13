@@ -105,17 +105,12 @@ def conversation_actions(token,thread):
                 request("/api/conversations/"+thread["id"],method="DELETE",token=token,loading="Deleting chat...")
                 st.session_state.pop("active_thread",None)
                 st.session_state.pop("failed_question",None)
+                st.session_state.pop("history_limit",None)
                 st.rerun()
             except ApiError as exc:
                 st.error(str(exc))
 
-def analyst(token,history):
-    try:
-        datasets=request("/api/datasets",token=token,loading="Loading your datasets...")
-        config=request("/api/ai/config",token=token,loading="Checking analysis mode...")
-    except ApiError as exc:
-        st.error(str(exc))
-        return
+def analyst(token,history,datasets,config):
     if not datasets:
         st.title("What would you like to analyze?")
         st.caption("Start a conversation with your own data.")
@@ -152,7 +147,12 @@ def analyst(token,history):
     messages=[]
     if thread:
         try:
-            messages=request("/api/conversations/"+thread["id"],token=token,loading="Opening conversation...")
+            limit=st.session_state.get("history_limit",12)
+            messages=request("/api/conversations/"+thread["id"]+"?limit="+str(limit),token=token,loading="Opening conversation...")
+            if len(messages)==limit and limit<100:
+                if st.button("Load older messages",key="older_messages"):
+                    st.session_state["history_limit"]=min(limit+12,100)
+                    st.rerun()
         except ApiError as exc:
             st.error(str(exc))
             return
@@ -192,7 +192,7 @@ def analyst(token,history):
                     thread=request("/api/conversations",method="POST",token=token,loading=False,
                         json={"title":question[:100],"dataset_id":dataset_id})
                     st.session_state["active_thread"]=thread["id"]
-                st.write("Planning the query and computing the result across all chunks")
+                st.write("Preparing the query and reusing the dataset when available")
                 request("/api/analyze",method="POST",token=token,loading=False,json={"question":question,"conversation_id":thread["id"]})
                 st.write("Analysis saved to your conversation")
                 status.update(label="Analysis complete",state="complete",expanded=False)

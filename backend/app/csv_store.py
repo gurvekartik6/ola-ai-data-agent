@@ -4,7 +4,8 @@ from uuid import uuid4
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 from app.auth.database import workspace_connect
-from app.csv_engine import ingest_stream, safe_query
+from app.csv_engine import ingest_stream, materialize, execute_query, MAX_BYTES
+from app.analysis_cache import cache
 
 @contextmanager
 def scoped(account_id):
@@ -12,10 +13,13 @@ def scoped(account_id):
         conn.execute("SELECT set_config('datahelm.account_id',%s,true)",(str(account_id),))
         yield conn
 
+def dataset_summaries(conn,account_id):
+    return conn.execute("""SELECT id,name,byte_count,row_count,chunk_count,created_at
+        FROM workspace.csv_datasets WHERE account_id=%s ORDER BY created_at DESC""",(account_id,)).fetchall()
+
 def list_datasets(account_id):
     with scoped(account_id) as conn:
-        return conn.execute("""SELECT id,name,byte_count,row_count,chunk_count,created_at
-            FROM workspace.csv_datasets WHERE account_id=%s ORDER BY created_at DESC""",(account_id,)).fetchall()
+        return dataset_summaries(conn,account_id)
 
 def require_dataset(conn,account_id,dataset_id):
     row=conn.execute("""SELECT id,name,byte_count,row_count,chunk_count,metadata,created_at
@@ -32,7 +36,7 @@ def save_dataset(account_id,name,binary,delimiter):
     binary.seek(0,2)
     size=binary.tell()
     binary.seek(0)
-    if not 0<size<=20_000_000:
+    if not 0<size<=MAX_BYTES:
         raise ValueError("CSV must be nonempty and no larger than 20 MB.")
     dataset_id=uuid4()
     with scoped(account_id) as conn:
@@ -60,26 +64,35 @@ def preview(account_id,dataset_id):
         return {"dataset":row,"sample":[dict(zip(names,r)) for r in (chunk["rows_json"][:10] if chunk else [])]}
 
 def query_dataset(account_id,dataset_id,statement):
-    with scoped(account_id) as conn:
-        row=require_dataset(conn,account_id,dataset_id)
-        # Fetch one chunk at a time. A named cursor holds its own position
-        # inside the same account-scoped transaction.
-        with conn.cursor(name="csv_analysis_chunks") as cur:
-            cur.itersize=4
-            cur.execute("""SELECT chunk_no,rows_json FROM workspace.csv_chunks
-                WHERE dataset_id=%s AND account_id=%s ORDER BY chunk_no""",(dataset_id,account_id))
-            def stream():
-                expected=0
-                for chunk in cur:
-                    if chunk["chunk_no"]!=expected:
-                        raise ValueError("Dataset chunk integrity check failed.")
-                    expected+=1
-                    yield chunk["rows_json"]
-                if expected!=row["chunk_count"]:
-                    raise ValueError("Dataset chunk count mismatch.")
-            return safe_query(row["metadata"],stream(),statement)
+    key=(str(account_id),str(dataset_id))
+    # Verify ownership on every request, including cache hits.
+    row=get_dataset(account_id,dataset_id)
+    def build(path):
+        with scoped(account_id) as conn:
+            current=require_dataset(conn,account_id,dataset_id)
+            with conn.cursor(name="csv_analysis_chunks") as cur:
+                cur.itersize=8
+                cur.execute("""SELECT chunk_no,rows_json FROM workspace.csv_chunks
+                    WHERE dataset_id=%s AND account_id=%s ORDER BY chunk_no""",(dataset_id,account_id))
+                def stream():
+                    expected=0
+                    for chunk in cur:
+                        if chunk["chunk_no"]!=expected:
+                            raise ValueError("Dataset chunk integrity check failed.")
+                        expected+=1
+                        yield chunk["rows_json"]
+                    if expected!=current["chunk_count"]:
+                        raise ValueError("Dataset chunk count mismatch.")
+                materialize(current["metadata"],stream(),path)
+    with cache.lease(key,build) as path:
+        # A deletion that raced with the initial ownership check must not
+        # resurrect access to a cached dataset.
+        if not row:
+            raise HTTPException(404,"Dataset not found.")
+        return execute_query(row["metadata"],path,statement)
 
 def delete_dataset(account_id,dataset_id):
     with scoped(account_id) as conn:
         require_dataset(conn,account_id,dataset_id)
         conn.execute("DELETE FROM workspace.csv_datasets WHERE id=%s AND account_id=%s",(dataset_id,account_id))
+    cache.invalidate((str(account_id),str(dataset_id)))
