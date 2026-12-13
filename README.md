@@ -11,9 +11,9 @@ Streamlit → FastAPI → authenticated account workspace → PostgreSQL/Neon ch
 
 CSV upload → UTF-8 parser → normalized headers + inferred column types → bounded chunks + full-file metadata → account-owned dataset.
 
-Question → LangGraph supervisor → Gemini SQL generation or deterministic data profile → isolated temporary SQLite database containing all chunks of the selected dataset → read-only query authorizer → bounded result table + chart → saved conversation.
+Question → LangGraph supervisor → validated JSON query plan or built-in planner → isolated temporary SQLite database containing all chunks of the selected dataset → read-only query authorizer → structured result cards + table + chart → saved conversation.
 
-Gemini receives the user's question, normalized/original column headings and inferred types, and up to four prior question/SQL turns. It may also receive result-column names and numeric-type classifications when selecting a chart. The application does not send CSV records or query result rows to Gemini. Avoid putting confidential details in headings or questions. The provider is not trained on uploads by this application.
+The configured model receives the question, column headings/types and up to four prior question/SQL turns, never raw CSV records or query result rows. Chart selection and evidence summaries run locally. Built-in mode makes no model requests. Never put confidential details in prompts or headings. External provider privacy terms and eligibility restrictions still apply.
 
 ## Supported input and limits
 
@@ -39,7 +39,7 @@ Quoted separators, quoted multiline values, duplicate/blank headings, leading-ze
 1. Use Python 3.11 or 3.12. Create and activate a virtual environment.
 2. From the repository root run `python -m pip install -r backend/requirements.txt -r frontend/requirements.txt`.
 3. Copy `backend/.env.example` to `backend/.env` only if needed. Keep the existing `WORKSPACE_DATABASE_URL` for the restricted Neon role `datahelm_workspace` in database `datahelmai_db`. Remove the obsolete `DATABASE_URL` and `APP_TOKEN` entries. No owner credential is needed at runtime.
-4. Configure `GOOGLE_API_KEY` and `GEMINI_MODEL`. Configure SMTP if password recovery is required.
+4. Built-in analytics is the default (`AI_PROVIDER=builtin`). An optional local Ollama adapter uses `AI_PROVIDER=ollama` and `LOCAL_MODEL` for a model already installed on the same host. Configure SMTP if password recovery is required.
 5. The existing Neon branch has the account schema and CSV chunk schema applied. For a fresh database, provision a restricted non-owner, non-BYPASSRLS workspace login and apply the two migrations in database/README.md using an authorized administrator.
 6. From backend run `python -m scripts.check_database`, then `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`.
 7. From frontend run `python -m streamlit run streamlit_app.py` in another terminal.
@@ -49,23 +49,27 @@ Quoted separators, quoted multiline values, duplicate/blank headings, leading-ze
 
 - Upload a CSV and select its delimiter. The app reports detected columns, row counts, chunks, missing values and a ten-record preview.
 - Overview shows your real dataset count, total records, chunks, conversations and storage usage.
-- In AI analyst, select a dataset, create a conversation and ask for counts, totals, averages, comparisons or trends. Queries operate across all chunks rather than only a sample.
-- Review SQL, output rows and the suggested chart. Export the analysis as JSON.
+- Open New chat, select a dataset and enter a question or click a starter. The first question creates a conversation automatically. Search previous chats in the sidebar; rename or delete a chat through Manage chat. Built-in mode supports counts, previews, profiles, single-column aggregates and explicit read-only SELECT queries. Broader natural-language analysis requires a suitable local model. Queries operate across all chunks rather than only a sample.
+- Review structured findings, output rows, charts and an expandable SQL methodology. Export a text report or JSON data. Loading indicators reflect requests in progress and completion/error, not invented percentage estimates.
 - In Data quality, inspect deterministic missing-value counts and inferred types.
 - Sign out and back in to retrieve your dataset-specific history. Deleting your dataset through the explicit confirmation also deletes its chunks and linked conversations.
 
+## Analysis modes and model eligibility
+
+The built-in planner is deterministic, not an LLM; it rejects unsupported questions. Local-model mode uses the fixed loopback Ollama API and a validated JSON plan. The legacy Gemini adapter remains for eligible professional deployments only: Google requires adult API users and prohibits API clients directed at or likely to be accessed by minors. Free-tier submissions may be used to improve Google products; do not submit confidential or personal information. See https://ai.google.dev/gemini-api/terms. No external provider is enabled by default. Local-model availability and hardware requirements vary.
+
 ## Security and deployment
 
-Argon2id password hashes, hashed opaque session/recovery tokens, 12-hour default sessions, server-side revocation, database-backed authentication and analysis throttling, account-scoped source lookup, PostgreSQL row-level security on dataset/chunk tables, composite ownership foreign keys, parameterized persistence, temporary per-query SQLite database and SQLite authorizer. The generated query cannot access the main Neon database. File rows are never sent to Gemini by the application. Uploads are stored in the user's workspace and temporary analysis files are cleaned up on normal completion.
+Argon2id password hashes, hashed opaque session/recovery tokens, 12-hour default sessions, server-side revocation, database-backed authentication and analysis throttling, account-scoped source lookup, PostgreSQL row-level security on dataset/chunk tables, composite ownership foreign keys, parameterized persistence, temporary per-query SQLite database and SQLite authorizer. The generated query cannot access the main Neon database. File rows are never sent to the model by the application. Uploads are stored in the user's workspace and temporary analysis files are cleaned up on normal completion.
 
-For production use HTTPS, private backend networking, reverse-proxy body-size and rate limits, a restricted workspace role, a strong private registration code, current dependencies, storage monitoring, backups, retention policies and concurrency/load testing. The browser may require sign-in after reconnect. No external connectors, Excel support, automatic business-system synchronization or ETL mutation are included. CSVs are snapshots, not live streams. Deployment and full end-to-end browser/Gemini testing remain to be verified.
+For production use HTTPS, private backend networking, reverse-proxy body-size and rate limits, a restricted workspace role, a strong private registration code, current dependencies, storage monitoring, backups, retention policies and concurrency/load testing. The browser may require sign-in after reconnect. No external connectors, Excel support, automatic business-system synchronization or ETL mutation are included. CSVs are snapshots, not live streams. Deployment and full end-to-end browser/model testing remain to be verified.
 
 ## Verification
 
 - Backend: `python -m pytest -q`
 - Frontend: `python -m pytest -q`
 - Connection: `python -m scripts.check_database` (add `--direct` for a direct Neon diagnostic)
-- Live checks: `python -m scripts.smoke --email YOUR_ACCOUNT_EMAIL --with-gemini` (password entered privately)
+- Live checks: `python -m scripts.smoke --email YOUR_ACCOUNT_EMAIL --with-gemini` (password entered privately; legacy flag checks the configured engine)
 - CI: .github/workflows/ci.yml
 
 The core parser/SQLite engine has been tested locally with multi-chunk aggregation, dynamic headings, missing values, result caps and denied SQL. The original demonstration files were used only for local verification, not imported or committed. No fixed dataset is required.
