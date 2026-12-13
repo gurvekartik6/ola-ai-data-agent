@@ -63,3 +63,22 @@ def save_result(conversation_id,account_id,question,result):
         require_conversation(conn,conversation_id,account_id)
         conn.execute("INSERT INTO workspace.messages(id,conversation_id,question,result) VALUES (%s,%s,%s,%s)",
                      (uuid4(),conversation_id,question,Jsonb(jsonable_encoder(result))))
+
+class RenameConversation(BaseModel):
+    title:str=Field(min_length=1,max_length=100)
+
+@router.patch("/{conversation_id}")
+def rename(conversation_id:UUID,body:RenameConversation,user:User):
+    title=body.title.strip()
+    if not title:
+        raise HTTPException(422,"Conversation title is required.")
+    with scoped(user["id"]) as conn:
+        require_conversation(conn,conversation_id,user["id"])
+        return conn.execute("UPDATE workspace.conversations SET title=%s WHERE id=%s AND account_id=%s RETURNING id,title",(title,conversation_id,user["id"])).fetchone()
+
+@router.delete("/{conversation_id}")
+def delete(conversation_id:UUID,user:User):
+    with scoped(user["id"]) as conn:
+        require_conversation(conn,conversation_id,user["id"])
+        conn.execute("DELETE FROM workspace.conversations WHERE id=%s AND account_id=%s",(conversation_id,user["id"]))
+    return {"status":"deleted"}
