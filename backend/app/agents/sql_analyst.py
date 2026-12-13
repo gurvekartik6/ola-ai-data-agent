@@ -4,7 +4,7 @@ from app.sql_policy import validate_sql
 from app.database import read_query
 
 SCHEMA = """
-users(id, name, created_at)
+users(id, created_at)
 vehicles(id, category)
 rides(id, user_id, vehicle_id, distance_km, status, started_at)
 payments(id, ride_id, amount, status)
