@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: datahelm
+      POSTGRES_PASSWORD: local-admin-development
+      POSTGRES_DB: datahelm
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./database:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U datahelm -d datahelm"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  data:
