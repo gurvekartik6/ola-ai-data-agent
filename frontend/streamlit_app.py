@@ -12,12 +12,16 @@ theme()
 
 def new_chat():
     st.session_state.pop("active_thread",None)
+    st.session_state.pop("draft_dataset",None)
+    st.session_state.pop("pending_prompt",None)
     st.session_state.pop("failed_question",None)
     navigate("chat")
 
 def open_thread(thread):
     st.session_state["active_thread"]=thread["id"]
     st.session_state["active_dataset"]=thread["dataset_id"]
+    st.session_state.pop("draft_dataset",None)
+    st.session_state.pop("pending_prompt",None)
     st.session_state.pop("failed_question",None)
     navigate("chat")
 
