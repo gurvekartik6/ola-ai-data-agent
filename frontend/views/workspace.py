@@ -1,26 +1,38 @@
-"""Account-specific overview and contextual CSV analysis chat."""
+"""Chat-first workspace: dataset-aware conversations and structured evidence."""
 import json
+import re
 import pandas as pd
 import streamlit as st
 from api_client import request,ApiError
-from views.datasets import choose_dataset,show_profile
+from ui import navigate,status_call
+from views.datasets import show_profile
+
+def literal(value):
+    return re.sub(r"([\\`*_{}\[\]()#+!|>~])",r"\\\1",str(value))
 
 def dashboard(token):
     st.title("Workspace overview")
-    st.caption("Your uploaded datasets and saved analyses, fetched from PostgreSQL.")
-    if st.button("Refresh overview"):
-        st.rerun()
+    st.caption("Monitor your datasets, record coverage and conversation activity.")
+    top,refresh,upload=st.columns([4,1,1.3])
+    with refresh:
+        if st.button("Refresh",icon=":material/refresh:",width="stretch"):
+            st.rerun()
+    with upload:
+        st.button("Upload CSV",icon=":material/upload_file:",type="primary",width="stretch",on_click=navigate,args=("datasets",))
     try:
-        result=request("/api/dashboard",token=token)
+        result=request("/api/dashboard",token=token,loading="Loading workspace metrics...")
     except ApiError as exc:
         st.error(str(exc))
         return
     for col,label,key in zip(st.columns(4),["Datasets","Records","Chunks","Conversations"],["datasets","rows","chunks","conversations"]):
         col.metric(label,f'{result[key]:,}')
-    st.caption(f'Storage: {result["bytes"]/1_000_000:.2f} MB of original CSV input (60 MB workspace limit).')
+    st.caption(f'Storage: {result["bytes"]/1_000_000:.2f} MB of 60 MB input allowance')
+    st.progress(min(result["bytes"]/60_000_000,1.0))
     if not result["datasets"]:
-        st.info("Your workspace is ready. Open Datasets in the sidebar and upload your first CSV.")
-        st.write("The overview will show actual uploaded data; no sample business figures are hardcoded.")
+        with st.container(border=True):
+            st.subheader("Your workspace is ready")
+            st.write("Upload your first CSV to unlock dataset insights and analytical conversations.")
+            st.button("Add your first dataset",type="primary",on_click=navigate,args=("datasets",))
         return
     frame=pd.DataFrame(result["recent"])
     frame["Dataset"]=frame.apply(lambda row:row["name"]+" · "+str(row["id"])[:6],axis=1)
@@ -32,102 +44,177 @@ def dashboard(token):
         width="stretch",hide_index=True)
 
 def render_result(result,message_id):
+    answer=result.get("answer") or {}
+    st.subheader(literal(answer.get("title","Dataset quality report" if result.get("route")=="profile" else "Analysis result")))
+    if answer.get("summary"):
+        st.markdown(literal(answer["summary"]))
+    findings=answer.get("findings",[])[:8]
+    for offset in range(0,len(findings),4):
+        group=findings[offset:offset+4]
+        for col,item in zip(st.columns(len(group)),group):
+            col.metric(literal(item["label"]),literal(item["value"]))
     if result.get("route")=="profile":
         show_profile(result["profile"])
-        return
+    else:
+        if not answer:
+            st.caption(f'Analyzed {result.get("analyzed_rows",0):,} records across all dataset chunks.')
+        rows=result.get("rows",[])
+        if result.get("truncated"):
+            st.warning("Output is limited to 200 rows or 1 MB. The full accepted input was analyzed.")
+        if rows:
+            frame=pd.DataFrame(rows)
+            spec=result.get("chart") or {}
+            if spec.get("x") in frame.columns and spec.get("y") in frame.columns and spec.get("kind") in {"bar","line"}:
+                try:
+                    plot=frame[[spec["x"],spec["y"]]].copy()
+                    plot[spec["y"]]=pd.to_numeric(plot[spec["y"]],errors="raise")
+                    if spec["kind"]=="line":
+                        st.line_chart(plot,x=spec["x"],y=spec["y"])
+                    else:
+                        st.bar_chart(plot,x=spec["x"],y=spec["y"])
+                except (ValueError,TypeError):
+                    st.caption("Chart unavailable; the result table is shown below.")
+            st.dataframe(frame,width="stretch",hide_index=True)
+        else:
+            st.info("No matching records.")
+    if answer.get("note"):
+        st.caption(literal(answer["note"]))
     if result.get("sql"):
-        with st.expander("Generated SQL"):
+        with st.expander("Query and methodology",icon=":material/code:"):
             st.code(result["sql"],language="sql")
-    st.caption(f'Analyzed {result.get("analyzed_rows",0):,} records across all dataset chunks.')
-    if result.get("truncated"):
-        st.warning("Output is limited to 200 rows or 1 MB. Use a more specific aggregate query for a smaller result.")
-    rows=result.get("rows",[])
-    if not rows:
-        st.info("The query returned no matching records.")
-        return
-    frame=pd.DataFrame(rows)
-    st.dataframe(frame,width="stretch",hide_index=True)
-    spec=result.get("chart") or {}
-    if spec.get("x") in frame.columns and spec.get("y") in frame.columns and spec.get("kind") in {"bar","line"}:
-        try:
-            numeric=pd.to_numeric(frame[spec["y"]],errors="raise")
-            plot=frame[[spec["x"]]].copy()
-            plot[spec["y"]]=numeric
-            if spec["kind"]=="line":
-                st.line_chart(plot,x=spec["x"],y=spec["y"])
-            else:
-                st.bar_chart(plot,x=spec["x"],y=spec["y"])
-        except (ValueError,TypeError):
-            st.caption("The result table is available; no compatible chart was produced.")
-    st.download_button("Export analysis (JSON)",json.dumps(result,ensure_ascii=False,default=str,indent=2),
-                       "analysis.json","application/json",key="export_"+message_id)
+    report="\n".join([str(answer.get("title","Analysis result")),str(answer.get("summary",""))]+
+        [f'{i["label"]}: {i["value"]}' for i in findings]+[str(answer.get("note",""))])
+    a,b=st.columns(2)
+    a.download_button("Download report",report,"analysis.txt","text/plain",key="txt_"+message_id,icon=":material/download:",width="stretch")
+    b.download_button("Export data",json.dumps(result,ensure_ascii=False,default=str,indent=2),"analysis.json","application/json",key="json_"+message_id,icon=":material/data_object:",width="stretch")
 
-def analyst(token):
-    st.title("AI data analyst")
-    st.caption("Analyze your chosen CSV with natural language. Each conversation is pinned to one dataset.")
+def conversation_actions(token,thread):
+    with st.popover("Manage chat",icon=":material/more_horiz:"):
+        with st.form("rename_"+thread["id"]):
+            name=st.text_input("Conversation name",value=thread["title"],max_chars=100)
+            rename=st.form_submit_button("Rename",width="stretch")
+        if rename:
+            try:
+                request("/api/conversations/"+thread["id"],method="PATCH",token=token,json={"title":name},loading="Renaming chat...")
+                st.rerun()
+            except ApiError as exc:
+                st.error(str(exc))
+        confirmed=st.checkbox("Permanently delete this conversation",key="confirm_chat_"+thread["id"])
+        if st.button("Delete chat",disabled=not confirmed,key="delete_chat_"+thread["id"],width="stretch"):
+            try:
+                request("/api/conversations/"+thread["id"],method="DELETE",token=token,loading="Deleting chat...")
+                st.session_state.pop("active_thread",None)
+                st.session_state.pop("failed_question",None)
+                st.rerun()
+            except ApiError as exc:
+                st.error(str(exc))
+
+def analyst(token,history):
     try:
-        dataset_id=choose_dataset(token,"analyst_dataset")
-        if not dataset_id:
+        datasets=request("/api/datasets",token=token,loading="Loading your datasets...")
+        config=request("/api/ai/config",token=token,loading="Checking analysis mode...")
+    except ApiError as exc:
+        st.error(str(exc))
+        return
+    if not datasets:
+        st.title("What would you like to analyze?")
+        st.caption("Start a conversation with your own data.")
+        with st.container(border=True):
+            st.subheader("Upload a CSV to get started")
+            st.write("Ask about trends, totals, data quality and more after importing your dataset.")
+            st.button("Upload CSV",type="primary",icon=":material/upload_file:",on_click=navigate,args=("datasets",))
+        return
+    by_id={row["id"]:row for row in datasets}
+    thread=next((t for t in history if t["id"]==st.session_state.get("active_thread")),None)
+    if thread and thread["dataset_id"] not in by_id:
+        thread=None
+    if thread:
+        dataset_id=thread["dataset_id"]
+        title,tools=st.columns([5,1.5])
+        title.title(literal(thread["title"]))
+        with tools:
+            conversation_actions(token,thread)
+    else:
+        st.title("What would you like to analyze?")
+        ids=list(by_id)
+        preferred=st.session_state.get("active_dataset")
+        dataset_id=st.selectbox("Select a dataset",ids,index=ids.index(preferred) if preferred in ids else 0,
+            format_func=lambda key:f'{by_id[key]["name"]} · {by_id[key]["row_count"]:,} records',key="draft_dataset")
+        st.session_state["active_dataset"]=dataset_id
+    data=by_id[dataset_id]
+    st.caption(literal(f'{data["name"]} · {data["row_count"]:,} records · {data["chunk_count"]} chunks · {config.get("model") or "Built-in analytics"}'))
+    if config.get("provider")=="builtin":
+        st.caption("Built-in mode: profiling, counts, previews, simple aggregates and read-only SQL. Local model mode supports broader natural-language questions.")
+    else:
+        st.caption("Only schema, questions and bounded previous question/SQL context are supplied to the configured model. Do not enter sensitive data in prompts.")
+    messages=[]
+    if thread:
+        try:
+            messages=request("/api/conversations/"+thread["id"],token=token,loading="Opening conversation...")
+        except ApiError as exc:
+            st.error(str(exc))
             return
-        conversations=request("/api/conversations?dataset_id="+dataset_id,token=token)
-    except ApiError as exc:
-        st.error(str(exc))
-        return
-    thread_key="thread_"+dataset_id
-    with st.expander("Create a conversation",expanded=not conversations):
-        with st.form("create_thread_"+dataset_id,clear_on_submit=True):
-            title=st.text_input("Conversation title",value="New analysis",max_chars=100)
-            create=st.form_submit_button("Create conversation")
-        if create:
-            try:
-                thread=request("/api/conversations",method="POST",token=token,json={
-                    "title":title.strip() or "New analysis","dataset_id":dataset_id})
-                st.session_state[thread_key]=thread["id"]
-                st.rerun()
-            except ApiError as exc:
-                st.error(str(exc))
-    if not conversations:
-        st.info("Create a conversation to ask questions about your CSV.")
-        return
-    by_id={thread["id"]:thread for thread in conversations}
-    ids=list(by_id)
-    if st.session_state.get(thread_key) not in ids:
-        st.session_state[thread_key]=ids[0]
-    thread_id=st.selectbox("Your conversations",ids,format_func=lambda key:by_id[key]["title"]+" · "+by_id[key]["created_at"][:10],key=thread_key)
-    try:
-        messages=request("/api/conversations/"+thread_id,token=token)
-    except ApiError as exc:
-        st.error(str(exc))
-        return
-    st.caption("Gemini receives your question, column metadata and up to four prior question/SQL turns. Raw CSV rows and query result rows are not sent to the model. Avoid confidential details in prompts or column headings.")
     if not messages:
-        st.info("Try: Count the records; summarize missing values; compare totals by category; show a monthly trend.")
+        st.write("Explore your dataset with a suggested question or type your own.")
+        suggestions=["How many records are there?","Summarize data quality and missing values","Show the first 10 records","Describe the dataset columns"]
+        for col,prompt in zip(st.columns(2),suggestions[:2]):
+            col.button(prompt,key="starter_"+prompt,width="stretch",on_click=lambda p=prompt:st.session_state.update(pending_prompt=p))
+        for col,prompt in zip(st.columns(2),suggestions[2:]):
+            col.button(prompt,key="starter_"+prompt,width="stretch",on_click=lambda p=prompt:st.session_state.update(pending_prompt=p))
     for message in messages:
-        with st.chat_message("user"):
-            st.text(message["question"])
-        with st.chat_message("assistant"):
+        with st.chat_message("user",avatar=":material/person:"):
+            st.markdown(literal(message["question"]))
+        with st.chat_message("assistant",avatar=":material/analytics:"):
             render_result(message["result"],message["id"])
-    if question:=st.chat_input("Ask about this dataset",max_chars=2000):
-        if question.strip():
+    failed=st.session_state.get("failed_question")
+    if failed and failed["dataset_id"]==dataset_id and failed.get("thread_id")== (thread["id"] if thread else None):
+        st.warning("The last request failed. You can retry the question.")
+        st.text(failed["question"])
+        if st.button("Retry question",icon=":material/refresh:"):
+            st.session_state["pending_prompt"]=failed["question"]
+        if st.button("Dismiss",key="dismiss_failed"):
+            st.session_state.pop("failed_question",None)
+            st.rerun()
+    typed=st.chat_input("Ask anything about your CSV",max_chars=2000)
+    question=(typed or st.session_state.pop("pending_prompt","")).strip()
+    if not question:
+        return
+    with st.chat_message("user",avatar=":material/person:"):
+        st.markdown(literal(question))
+    with st.chat_message("assistant",avatar=":material/analytics:"):
+        with st.status("Analyzing your dataset...",expanded=True) as status:
             try:
-                with st.spinner("Generating and executing a read-only analysis..."):
-                    request("/api/analyze",method="POST",token=token,json={"question":question,"conversation_id":thread_id})
-                st.rerun()
+                if not thread:
+                    st.write("Creating a private conversation")
+                    thread=request("/api/conversations",method="POST",token=token,loading=False,
+                        json={"title":question[:100],"dataset_id":dataset_id})
+                    st.session_state["active_thread"]=thread["id"]
+                st.write("Planning the query and computing the result across all chunks")
+                request("/api/analyze",method="POST",token=token,loading=False,json={"question":question,"conversation_id":thread["id"]})
+                st.write("Analysis saved to your conversation")
+                status.update(label="Analysis complete",state="complete",expanded=False)
             except ApiError as exc:
+                st.session_state["failed_question"]={"question":question,"dataset_id":dataset_id,"thread_id":thread["id"] if thread else None}
+                status.update(label="Analysis failed",state="error",expanded=True)
                 st.error(str(exc))
+                st.button("Return to conversation",on_click=lambda:None,key="after_failure")
+                return
+    st.session_state.pop("failed_question",None)
+    st.rerun()
 
 def diagnostics(token):
     st.title("System status")
-    for label,path in [("Backend","/api/live"),("Workspace storage","/api/ready")]:
+    for label,path in [("Backend","/api/live"),("Workspace storage","/api/ready"),("Analysis configuration","/api/ai/config")]:
         try:
-            request(path)
-            st.success(label+": reachable")
+            response=request(path,token=token,loading="Checking "+label.lower()+"...")
+            st.success(label+": available")
+            if path.endswith("config"):
+                st.caption(literal(f'Provider: {response["provider"]} · {response.get("model") or "No external model"}'))
         except ApiError as exc:
             st.error(label+": "+str(exc))
-    if st.button("Test Gemini connection"):
+    if st.button("Test analysis engine",type="primary",icon=":material/health_and_safety:"):
         try:
-            with st.spinner("Checking model provider..."):
-                request("/api/ai/check",method="POST",token=token)
-            st.success("Gemini returned the expected response.")
+            status_call("Checking analysis engine...",lambda:request("/api/ai/check",method="POST",token=token,loading=False))
+            st.success("Analysis engine passed the connectivity check.")
         except ApiError as exc:
             st.error(str(exc))
