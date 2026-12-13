@@ -69,7 +69,7 @@ For production use HTTPS, private backend networking, reverse-proxy body-size an
 - Backend: `python -m compileall -q app config scripts`
 - Frontend: `python -m compileall -q .`
 - Connection: `python -m scripts.check_database` (add `--direct` for a direct Neon diagnostic)
-- Build validation: .github/workflows/ci.yml (dependency installation, compilation and imports; no test files are shipped).
+- Build validation: .github/workflows/ci.yml (dependency installation, compilation, imports and an inline synthetic cache verification; no test files or pytest are shipped).
 - Live validation: sign in, upload a CSV, ask two SQL questions in the same dataset and inspect the results. The first SQL question prepares the cache; subsequent questions reuse it while retained.
 
 No fixed dataset is required. Previously tracked sample CSVs and test suites have been removed from the active branch. Git history is retained; historical copies may still exist.

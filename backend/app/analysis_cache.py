@@ -48,9 +48,11 @@ class AnalysisCache:
             self._remove(min(idle)[1])
 
     @contextmanager
-    def lease(self, key, build):
+    def lease(self, key, build, authorize=None):
         """Build once per account/dataset; pin file until the query closes."""
         with self._slots, self._stripe(key):
+            if authorize is not None:
+                authorize()
             with self._lock:
                 self._prune(monotonic())
                 entry = self._entries.get(key)

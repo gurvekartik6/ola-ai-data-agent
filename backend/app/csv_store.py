@@ -66,7 +66,10 @@ def preview(account_id,dataset_id):
 def query_dataset(account_id,dataset_id,statement):
     key=(str(account_id),str(dataset_id))
     # Verify ownership on every request, including cache hits.
-    row=get_dataset(account_id,dataset_id)
+    row=None
+    def verify():
+        nonlocal row
+        row=get_dataset(account_id,dataset_id)
     def build(path):
         with scoped(account_id) as conn:
             current=require_dataset(conn,account_id,dataset_id)
@@ -84,11 +87,7 @@ def query_dataset(account_id,dataset_id,statement):
                     if expected!=current["chunk_count"]:
                         raise ValueError("Dataset chunk count mismatch.")
                 materialize(current["metadata"],stream(),path)
-    with cache.lease(key,build) as path:
-        # A deletion that raced with the initial ownership check must not
-        # resurrect access to a cached dataset.
-        if not row:
-            raise HTTPException(404,"Dataset not found.")
+    with cache.lease(key,build,authorize=verify) as path:
         return execute_query(row["metadata"],path,statement)
 
 def delete_dataset(account_id,dataset_id):

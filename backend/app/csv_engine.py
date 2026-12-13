@@ -142,7 +142,7 @@ def execute_query(metadata,path,statement):
     if not isinstance(statement,str) or len(statement)>12000:
         raise ValueError("Invalid SQL length.")
     statement=statement.strip().removesuffix(";").strip()
-    if not re.match(r"(?is)^select\\b",statement):
+    if not re.match(r"(?is)^select\b",statement):
         raise ValueError("Only a SELECT query is allowed.")
     conn=sqlite3.connect(path.resolve().as_uri()+"?mode=ro&immutable=1",uri=True)
     try:

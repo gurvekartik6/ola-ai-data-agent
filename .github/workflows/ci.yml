@@ -14,6 +14,47 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m compileall -q app config scripts
       - run: python -c "from app.main import app; print(app.title)"
+      - name: Verify reusable analysis cache
+        run: |
+          python - <<'PY'
+          import io
+          import time
+          from app.csv_engine import ingest_stream, materialize, execute_query
+          from app.analysis_cache import AnalysisCache
+
+          chunks = []
+          metadata = ingest_stream(io.BytesIO(b"category,value\n" + b"a,2\n" * 20000), ",",
+                                   lambda n, rows: chunks.append(rows))
+          assert metadata["chunk_count"] >= 20
+          cache = AnalysisCache()
+          builds = []
+          def build(path):
+              builds.append(path)
+              materialize(metadata, iter(chunks), path)
+          start = time.perf_counter()
+          with cache.lease(("account-a", "dataset"), build) as path:
+              first = execute_query(metadata, path, "SELECT COUNT(*) AS n, SUM(value) AS total FROM data")
+          cold_ms = (time.perf_counter() - start) * 1000
+          start = time.perf_counter()
+          with cache.lease(("account-a", "dataset"), build) as path:
+              second = execute_query(metadata, path, "SELECT SUM(value) AS total FROM data")
+              assert path == builds[0]
+              try:
+                  execute_query(metadata, path, "SELECT * FROM sqlite_master")
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("System-table query allowed")
+          warm_ms = (time.perf_counter() - start) * 1000
+          assert first["rows"] == [{"n": 20000, "total": 40000}]
+          assert second["rows"] == [{"total": 40000}]
+          assert len(builds) == 1
+          with cache.lease(("account-b", "dataset"), build) as other:
+              assert other != builds[0]
+          cache.invalidate(("account-a", "dataset"))
+          assert not builds[0].exists()
+          print(f"Cold: {cold_ms:.1f} ms; warm: {warm_ms:.1f} ms; same-account builds: 1")
+          PY
   frontend:
     runs-on: ubuntu-latest
     defaults:
@@ -26,4 +67,4 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements.txt
       - run: python -m compileall -q .
-      - run: python -m pytest -q
+      - run: python -c "import ui, api_client, views.public, views.workspace, views.datasets, views.account"

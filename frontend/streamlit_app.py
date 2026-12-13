@@ -24,6 +24,7 @@ def open_thread(thread):
     st.session_state.pop("draft_dataset",None)
     st.session_state.pop("pending_prompt",None)
     st.session_state.pop("failed_question",None)
+    st.session_state.pop("history_limit",None)
     navigate("chat")
 
 token=st.session_state.get("token")
