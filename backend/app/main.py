@@ -3,11 +3,10 @@ import logging
 import secrets
 from typing import Annotated
 from fastapi import FastAPI, Depends, HTTPException, Header, UploadFile, File
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from pathlib import Path
 from config.settings import get_settings
-from app.database import connect
+from app.database import connect, read_query
+from app.llm import generate
 from app.agents.data_agent import run_agent
 from app.agents.etl_analyst import profile_csv, MAX_BYTES
 
@@ -58,7 +57,34 @@ def profile(file: Annotated[UploadFile, File()]):
     finally:
         file.file.close()
 
-# Serve the UI on the same origin; no cross-origin credential sharing needed.
-frontend = Path(__file__).resolve().parents[2] / "frontend"
-if frontend.is_dir():
-    app.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
+
+@app.get("/api/session", dependencies=[Depends(authorize)])
+def session():
+    return {"authenticated": True}
+
+@app.get("/api/dashboard", dependencies=[Depends(authorize)])
+def dashboard():
+    try:
+        metrics = read_query("""
+            SELECT (SELECT count(*) FROM rides) AS rides,
+                   (SELECT count(*) FROM rides WHERE status='completed') AS completed,
+                   (SELECT coalesce(sum(amount),0) FROM payments WHERE status='paid') AS revenue,
+                   (SELECT round(avg(score),2) FROM ratings) AS rating
+        """)[0]
+        metrics["by_status"] = read_query("SELECT status, count(*) AS rides FROM rides GROUP BY status ORDER BY status")
+        return metrics
+    except Exception:
+        log.warning("Dashboard query failed")
+        raise HTTPException(503, "Analytics database unavailable.")
+
+@app.post("/api/ai/check", dependencies=[Depends(authorize)])
+def ai_check():
+    # The probe sends no application records or user information.
+    try:
+        result = generate("Return exactly DATAHELM_OK.", "Connection check")
+        if result.strip() != "DATAHELM_OK":
+            raise RuntimeError("Unexpected probe response")
+        return {"status": "ok"}
+    except Exception:
+        log.warning("Gemini connectivity check failed")
+        raise HTTPException(502, "Gemini probe failed; verify model and API configuration.")
