@@ -14,6 +14,7 @@ from app.csv_store import list_datasets,scoped
 from app.workspace import router as workspace_router,context_for,save_result
 from app.agents.data_agent import run_agent
 from app.llm import generate
+from config.settings import get_settings
 
 log=logging.getLogger(__name__)
 app=FastAPI(title="DataHelm AI",version="1.0.0")
@@ -90,16 +91,23 @@ def analyze(body:Question,user:User):
     except DatabaseError:
         raise
     except ValueError:
-        raise HTTPException(422,"The generated query was rejected or exceeded a limit. Try a more specific question.")
+        raise HTTPException(422,"Analysis could not be completed. Check your question, dataset columns and active analysis mode.")
     except Exception as exc:
         log.warning("Analysis failed: type=%s",type(exc).__name__)
         raise HTTPException(502,"Analysis unavailable. Check Gemini configuration or try again.")
 
+@app.get("/api/ai/config",dependencies=[Depends(current_user)])
+def ai_config():
+    s=get_settings()
+    return {"provider":s.ai_provider,"model":s.local_model if s.ai_provider=="ollama" else s.gemini_model if s.ai_provider=="gemini" else None}
+
 @app.post("/api/ai/check",dependencies=[Depends(current_user)])
 def ai_check():
+    if get_settings().ai_provider=="builtin":
+        return {"status":"ok"}
     try:
         if generate("Return exactly DATAHELM_OK.","Connection check").strip()!="DATAHELM_OK":
             raise RuntimeError("Unexpected probe response.")
         return {"status":"ok"}
     except Exception:
-        raise HTTPException(502,"Gemini probe failed; verify API key and model.")
+        raise HTTPException(502,"Model probe failed; verify the configured provider.")
