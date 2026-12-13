@@ -4,6 +4,7 @@ from typing import Annotated
 from uuid import UUID
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from psycopg import Error as DatabaseError
 from pydantic import BaseModel, Field
 from app.auth.router import router as auth_router, current_user
@@ -20,6 +21,11 @@ app = FastAPI(title="DataHelm AI", version="0.1.0")
 app.include_router(auth_router)
 app.include_router(workspace_router)
 User = Annotated[dict, Depends(current_user)]
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    # Never echo submitted passwords, recovery codes or bearer credentials.
+    return JSONResponse(status_code=422, content={"detail": "Invalid request. Check the required fields and their lengths."})
 
 @app.exception_handler(DatabaseError)
 async def database_error(request, exc):
