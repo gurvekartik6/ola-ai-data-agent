@@ -16,6 +16,9 @@ def get_source(account_id, source_id):
         row = conn.execute("SELECT * FROM workspace.data_sources WHERE id=%s AND account_id=%s", (source_id, account_id)).fetchone()
     if not row:
         raise HTTPException(404, "Data source not found.")
+    if row["kind"] == "file":
+        # JSONB objects do not preserve key ordering; reconstruct rows by name.
+        row["file_rows"] = [[record.get(c) for c in row["catalog"]["data"]] for record in row["file_rows"]]
     return row
 
 def list_sources(account_id):
@@ -34,7 +37,7 @@ def create_source(account_id, name, kind, catalog, config=None, encrypted=None, 
             (id,account_id,name,kind,catalog,config,encrypted_password,file_rows,refreshed_at,refresh_minutes)
             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,now(),%s) RETURNING id,name,kind,catalog,refreshed_at""",
             (uuid4(),account_id,name,kind,Jsonb(catalog),Jsonb(config or {}),encrypted,
-             Jsonb(rows) if rows is not None else None,refresh_minutes)).fetchone()
+             Jsonb([dict(zip(catalog['data'], row)) for row in rows]) if rows is not None else None,refresh_minutes)).fetchone()
 
 def record_refresh(account_id, source_id, catalog=None):
     with scoped(account_id) as conn:
