@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     workspace_database_url:SecretStr|None=None
     google_api_key:SecretStr|None=None
     gemini_model:str|None=None
+    ai_provider:Literal["builtin","ollama","gemini"]="builtin"
+    local_model:str|None=None
     registration_code:SecretStr|None=None
     session_hours:int=Field(default=12,ge=1,le=168)
     smtp_host:str|None=None
