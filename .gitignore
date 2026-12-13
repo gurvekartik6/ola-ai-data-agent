@@ -9,3 +9,7 @@ __pycache__/
 node_modules/
 dist/
 *.log
+
+# Private source datasets and Streamlit credentials
+/datasets/private/
+.streamlit/secrets.toml
