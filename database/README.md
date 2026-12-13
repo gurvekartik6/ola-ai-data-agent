@@ -1,7 +1,9 @@
 # Database setup
 
-The shared schema in 001_schema.sql is installed on Neon database datahelmai_db. It creates the five application tables, indexes and a NOLOGIN permission role, datahelm_reader.
+The shared schema in 001_schema.sql is installed on Neon database datahelmai_db. It contains five tables and indexes. The NOLOGIN role datahelm_reader provides restricted permissions.
 
-For hosted access, provision a dedicated non-administrator PostgreSQL LOGIN role using a securely generated password, grant datahelm_reader to it, and configure DATABASE_URL privately with TLS enabled (sslmode=require). Do not use the database owner for AI-generated SQL. The login has not yet been provisioned.
+Hosted application login datahelm_app has been provisioned. Actual SQL under that role verified reads, no insert/update/delete/truncate, no schema creation, and no access to users.name. Obtain its connection URI through the Neon dashboard and configure DATABASE_URL privately with TLS (sslmode=require). Do not use the owner connection for generated SQL.
 
-002_seed.sql and 003_local_reader.sh are local Docker initialization scripts only. Do not run them on Neon. No synthetic data was inserted into Neon.
+All five hosted tables were empty at verification. The original dataset was unavailable. See ../datasets/README.md for import instructions. Use a separately authorized write connection for import only.
+
+002_seed.sql and 003_local_reader.sh are local Docker initialization scripts only. Do not run them on Neon.
