@@ -1,7 +1,7 @@
 """Native Streamlit navigation and account-scoped conversation sidebar."""
 import streamlit as st
 from api_client import request,ApiError
-from ui import theme,nav_button,navigate
+from ui import theme,nav_button,navigate,public_nav,brand
 from views.public import landing,login,register,forgot,reset
 from views.workspace import dashboard,analyst,diagnostics
 from views.datasets import datasets,quality
@@ -30,15 +30,7 @@ if not token:
     public={"home":landing,"login":login,"register":register,"forgot":forgot,"reset":reset}
     if st.session_state.get("page") not in public:
         navigate("home")
-    brand,home,sign,join=st.columns([5,1,1,1.5])
-    brand.markdown("**DataHelm AI**")
-    with home:
-        nav_button("Home","home")
-    with sign:
-        nav_button("Sign in","login")
-    with join:
-        nav_button("Get started","register")
-    st.divider()
+    public_nav()
     if notice:=st.session_state.pop("notice",None):
         st.info(notice)
     public[st.session_state["page"]]()
@@ -61,8 +53,7 @@ pages={"chat":analyst,"overview":dashboard,"datasets":datasets,"quality":quality
 if st.session_state.get("page") not in pages:
     navigate("chat")
 with st.sidebar:
-    st.markdown("### DataHelm AI")
-    st.caption("Your data workspace")
+    brand()
     st.button("New chat",icon=":material/add:",type="primary",width="stretch",on_click=new_chat)
     nav_button("Overview","overview",":material/dashboard:")
     nav_button("Datasets","datasets",":material/folder_open:")
