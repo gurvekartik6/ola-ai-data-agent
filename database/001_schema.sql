@@ -7,9 +7,8 @@ CREATE TABLE ratings (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, ride_i
 CREATE INDEX rides_started_at_idx ON rides(started_at);
 CREATE INDEX rides_user_id_idx ON rides(user_id);
 CREATE INDEX rides_vehicle_id_idx ON rides(vehicle_id);
--- An unprivileged role is used by the analytics application.
-CREATE ROLE datahelm_reader LOGIN PASSWORD 'local-development';
-GRANT CONNECT ON DATABASE datahelm TO datahelm_reader;
+-- Shared permission role. Provision a separate login with a unique password.
+CREATE ROLE datahelm_reader NOLOGIN;
 GRANT USAGE ON SCHEMA public TO datahelm_reader;
 GRANT SELECT ON vehicles, rides, payments, ratings TO datahelm_reader;
 GRANT SELECT (id, created_at) ON users TO datahelm_reader;
