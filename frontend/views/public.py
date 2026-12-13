@@ -4,16 +4,16 @@ from api_client import request, ApiError
 
 def landing():
     st.title("DataHelm AI")
-    st.subheader("Make better decisions with your operational data.")
-    st.write("Explore ride operations, ask natural-language analytics questions and check dataset quality in one private workspace.")
+    st.subheader("Ask questions about any CSV dataset.")
+    st.write("Upload a CSV from any domain, automatically discover its columns, and analyze every accepted record through a private data workspace.")
     a, b, c = st.columns(3)
-    a.info("SQL intelligence\n\nNatural-language analytics with read-only data access.")
+    a.info("SQL intelligence\n\nNatural-language analytics across all uploaded chunks.")
     b.info("Data quality\n\nInspect datasets and identify missing values.")
     c.info("Personal workspace\n\nKeep your analysis history organized and private.")
     st.divider()
     st.subheader("How it works")
-    st.write("Create an authorized account, sign in, ask a question, review the SQL and save your results.")
-    st.caption("DataHelm AI · Independent data analytics project")
+    st.write("Create an account, upload a CSV, select your dataset, ask a question, review the generated SQL and save your analysis.")
+    st.caption("DataHelm AI · Universal CSV intelligence")
 
 def login():
     st.title("Welcome back")
