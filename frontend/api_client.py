@@ -11,7 +11,7 @@ def request(path, *, method="GET", token=None, **kwargs):
     base = os.getenv("DATAHELM_API_URL", "http://127.0.0.1:8000").rstrip("/")
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
-        with httpx.Client(timeout=httpx.Timeout(90, connect=8)) as client:
+        with httpx.Client(timeout=httpx.Timeout(180, connect=8)) as client:
             response = client.request(method, base + path, headers=headers, **kwargs)
         if response.is_error:
             try:
