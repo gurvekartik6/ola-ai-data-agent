@@ -29,7 +29,7 @@ See [dataset contract](datasets/README.md). The importer requires an authorized 
 
 ## Tests
 
-From backend run `python -m pytest -q`. CI checks backend and frontend Python compilation and tests.
+From backend run `python -m pytest -q`. CI checks backend and frontend Python compilation and tests. With the backend running and credentials configured, run `python -m scripts.smoke --with-gemini` from backend to verify the live API, authentication, Neon dashboard and Gemini. Omit `--with-gemini` for a database-only smoke test.
 
 ## Security
 
