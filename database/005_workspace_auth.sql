@@ -1,4 +1,4 @@
--- Isolate account writes from the analytics reader and original source data.
+-- Application accounts, sessions, password recovery and conversation history.
 CREATE SCHEMA IF NOT EXISTS workspace;
 CREATE TABLE IF NOT EXISTS workspace.accounts (
  id uuid PRIMARY KEY, name text NOT NULL CHECK (length(name) BETWEEN 1 AND 100),
