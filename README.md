@@ -1,40 +1,42 @@
 # DataHelm AI
 
-Agentic data analytics and controlled dataset quality inspection for ride-hailing operations.
+Agentic ride-hailing analytics and dataset quality inspection.
 
 **Author:** Kartik Gurve
 
 ## Architecture
 
-Streamlit UI → authenticated FastAPI API → LangGraph supervisor → SQL analyst / ETL guidance.
-Gemini generates SQL; SQLGlot validates the AST before bounded read-only PostgreSQL execution. CSV profiling is deterministic. The browser never receives PostgreSQL or Gemini credentials.
+Streamlit frontend → FastAPI → account/session and conversation services → dedicated workspace database role.
+Analytics requests use LangGraph, Gemini, validated SQL and an independent read-only PostgreSQL role. The workspace role cannot access raw source datasets. Conversation history is account-scoped; the underlying analytics dataset is shared among authorized accounts.
 
-## Local or Neon setup
+## Setup with Neon
 
-Python 3.12 is recommended. From the repository root:
+Use Python 3.11 or 3.12 (latest available patch release).
 
-1. Create and activate a virtual environment.
-2. Install `python -m pip install -r backend/requirements.txt -r frontend/requirements.txt`.
-3. Copy `backend/.env.example` to `backend/.env`. Configure DATABASE_URL, GOOGLE_API_KEY, GEMINI_MODEL and APP_TOKEN privately. Generate a workspace token with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
-4. For Neon, use the restricted `datahelm_app` login and TLS; obtain the URI from your Neon dashboard. The schema is installed on datahelmai_db. For local development instead, set DATAHELM_READER_PASSWORD and run `docker compose up -d db`; update DATABASE_URL to match the local reader password. Import the original dataset to populate the new source tables. An existing Docker volume does not rerun initialization scripts; apply database/004_original_dataset_schema.sql once as the database administrator.
-5. In terminal one, run `cd backend` and `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`.
-6. In terminal two, run `cd frontend` and `python -m streamlit run streamlit_app.py`.
-7. Open http://localhost:8501. Sign in with APP_TOKEN, explore the overview, ask an analytics question, profile CSV data, or run the Gemini connectivity probe.
+1. From the repository root, create and activate a virtual environment.
+2. Run `python -m pip install -r backend/requirements.txt -r frontend/requirements.txt`.
+3. Copy `backend/.env.example` to `backend/.env` if it does not exist. Preserve your existing Gemini and analytics configuration.
+4. In the Neon console, select database datahelmai_db and role datahelm_app; put its TLS connection URI in DATABASE_URL. Select role datahelm_workspace and put its separate URI in WORKSPACE_DATABASE_URL. Both roles and the workspace schema have been created on the existing Neon branch.
+5. Set GOOGLE_API_KEY and GEMINI_MODEL. Set SESSION_HOURS as desired (default 12). For production set APP_ENV=production, DEBUG=false and a strong private REGISTRATION_CODE; authorized registrants enter this code. Open registration is for local testing only.
+6. Configure SMTP_HOST, SMTP_PORT (STARTTLS, usually 587), SMTP_USER, SMTP_PASSWORD and SMTP_FROM for recovery emails.
+7. Terminal one, from backend: `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`.
+8. Terminal two, from frontend: `python -m streamlit run streamlit_app.py`.
+9. Open http://localhost:8501; Register, then Sign in with your email and password.
 
-Set DATAHELM_API_URL in the frontend environment when the API uses a different address.
+APP_TOKEN is obsolete and is not accepted for authentication. Passwords use Argon2id, session and reset tokens are hashed, sessions expire, and resetting a password revokes all sessions. Password recovery codes are emailed and expire after 15 minutes. No credentials are printed or committed. Recovery delivery is not verified until SMTP is configured and tested.
 
-## Dataset ingestion
+## Dataset
 
-See [dataset contract](datasets/README.md). The importer requires an authorized write connection separately from the AI reader. The actual five CSVs have been inspected (61,073 records) and the source-aligned schema is installed on Neon. The raw CSVs are not in this public repository. Import them using the private dataset contract. The analytics views currently contain no records until import succeeds. The older public demo tables are retained but are no longer queried.
+See datasets/README.md for importing the original 61,073 records into the source_data schema. The restricted analytics views exclude direct identifiers and precise coordinates. The last verified hosted source tables were empty; run the authorized private importer to populate them.
 
-## Tests
+## Verification
 
-From backend run `python -m pytest -q`. CI checks backend and frontend Python compilation and tests. With the backend running and credentials configured, run `python -m scripts.smoke --with-gemini` from backend to verify the live API, authentication, Neon dashboard and Gemini. Omit `--with-gemini` for a database-only smoke test.
+From backend run `python -m pytest -q`. From frontend run `python -m pytest -q`. Start both services, create a test account, then from backend run `python -m scripts.smoke --email YOUR_ACCOUNT_EMAIL --with-gemini` (password prompted). The CI workflow checks both Python applications.
 
-## Security
+## Windows troubleshooting
 
-Use TLS and a private backend network in hosted environments; apply authentication rate limits, request body limits, and separate ingestion privileges. Do not upload sensitive data without authorization. Workspace access uses a single shared token, not individual user accounts. Rotate tokens and keep environment files private. Independent security review and runtime tests remain necessary before production use.
+WinError 10054 in _ProactorBasePipeTransport._call_connection_lost indicates a connection reset by a peer. It may occur during browser refresh, reload, server shutdown or network interruption; the traceback alone does not identify the peer. Run without --reload to isolate restarts, update Python to a maintained patch release and reinstall requirements in the active environment. The frontend handles HTTP connection failures with a visible error. The application does not suppress asyncio exceptions or globally change the Windows event-loop policy. Streamlit uses width="stretch" rather than deprecated use_container_width.
 
-## Verified status
+## Production constraints
 
-Neon schema and actual restricted login SQL access verified. The Streamlit UI, API, source-aligned bulk CSV importer and Gemini connectivity probe are implemented but live runtime checks, actual dataset ingestion, individual user identity and deployment remain unverified or unimplemented. No production-readiness claim is made.
+Use TLS, trusted/private backend networking, request size limits and reverse-proxy rate limits. Registration is invite-gated in production; no claim of email ownership verification at signup. The API has database-backed request throttles, but further abuse and load testing is necessary. Session revocation is server-side; browser reconnect may require signing in again. History persists after sign-out, but prior questions are not included in the LLM prompt. SMTP delivery, live browser flows, CI and full security review remain unverified.
