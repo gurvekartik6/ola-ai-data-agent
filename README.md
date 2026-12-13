@@ -77,3 +77,7 @@ No fixed dataset is required. Previously tracked sample CSVs and test suites hav
 ## Project direction
 
 CSV-only, domain-independent, account-owned data intelligence. Never add a required ride-hailing schema or hardcoded business metrics. The earlier fixed-schema implementation is superseded; historical versions remain in Git history.
+
+### Diagnose slow responses
+
+The backend reuses up to four PostgreSQL connections per process. Each checkout still validates authorization and applies transaction-local settings. No account permissions are cached. The Uvicorn terminal logs `request_timing`, `workspace_db`, `planner_timing`, `sql_timing` and `analysis_timing` in milliseconds. These contain timing and route metadata, not credentials, questions, SQL or CSV contents. Compare a built-in count, a profile, and a repeated count to distinguish network, model and cache costs. Local SQLite benchmarks exclude network, model and frontend latency.

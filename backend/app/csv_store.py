@@ -1,11 +1,15 @@
 """Persist CSV chunks atomically, with account predicates and database RLS."""
 from contextlib import contextmanager
+import logging
+from time import perf_counter
 from uuid import uuid4
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 from app.auth.database import workspace_connect
 from app.csv_engine import ingest_stream, materialize, execute_query, MAX_BYTES
 from app.analysis_cache import cache
+
+timing_log=logging.getLogger("uvicorn.error")
 
 @contextmanager
 def scoped(account_id):
@@ -67,10 +71,14 @@ def query_dataset(account_id,dataset_id,statement):
     key=(str(account_id),str(dataset_id))
     # Verify ownership on every request, including cache hits.
     row=None
+    started=perf_counter()
+    cache_miss=False
     def verify():
         nonlocal row
         row=get_dataset(account_id,dataset_id)
     def build(path):
+        nonlocal cache_miss
+        cache_miss=True
         with scoped(account_id) as conn:
             current=require_dataset(conn,account_id,dataset_id)
             with conn.cursor(name="csv_analysis_chunks") as cur:
@@ -88,7 +96,11 @@ def query_dataset(account_id,dataset_id,statement):
                         raise ValueError("Dataset chunk count mismatch.")
                 materialize(current["metadata"],stream(),path)
     with cache.lease(key,build,authorize=verify) as path:
-        return execute_query(row["metadata"],path,statement)
+        ready=perf_counter()
+        result=execute_query(row["metadata"],path,statement)
+    timing_log.info("sql_timing cache=%s prepare_ms=%.1f execute_ms=%.1f",
+                    "miss" if cache_miss else "hit",(ready-started)*1000,(perf_counter()-ready)*1000)
+    return result
 
 def delete_dataset(account_id,dataset_id):
     with scoped(account_id) as conn:

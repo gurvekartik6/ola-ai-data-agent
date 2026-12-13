@@ -1,5 +1,7 @@
 """Universal CSV intelligence API. No domain-specific database is required."""
 import logging
+from contextlib import asynccontextmanager
+from time import perf_counter
 from typing import Annotated
 from uuid import UUID
 from fastapi import FastAPI,Depends,HTTPException,Request
@@ -8,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from psycopg import Error as DatabaseError
 from pydantic import BaseModel,Field
 from app.auth.router import router as auth_router,current_user,rate_limit
-from app.auth.database import workspace_connect
+from app.auth.database import workspace_connect,close_pool
 from app.csv_router import router as csv_router
 from app.csv_store import list_datasets,scoped,dataset_summaries
 from app.workspace import router as workspace_router,context_for,save_result
@@ -17,7 +19,27 @@ from app.llm import generate
 from config.settings import get_settings
 
 log=logging.getLogger(__name__)
-app=FastAPI(title="DataHelm AI",version="1.0.0")
+@asynccontextmanager
+async def lifespan(app):
+    try:
+        yield
+    finally:
+        close_pool()
+
+app=FastAPI(title="DataHelm AI",version="1.0.0",lifespan=lifespan)
+timing_log=logging.getLogger("uvicorn.error")
+
+@app.middleware("http")
+async def request_timing(request:Request,call_next):
+    start=perf_counter()
+    response=await call_next(request)
+    elapsed=(perf_counter()-start)*1000
+    response.headers["X-Response-Time-Ms"]=f"{elapsed:.1f}"
+    route=request.scope.get("route")
+    timing_log.info("request_timing method=%s route=%s status=%s elapsed_ms=%.1f",
+                    request.method,getattr(route,"path","unmatched"),response.status_code,elapsed)
+    return response
+
 app.include_router(auth_router)
 app.include_router(csv_router)
 app.include_router(workspace_router)
@@ -80,11 +102,18 @@ def dashboard(user:User):
 def analyze(body:Question,user:User):
     if not body.question.strip():
         raise HTTPException(422,"Enter an analytical question.")
+    started=perf_counter()
     rate_limit("analysis:"+str(user["id"]),30)
     dataset,history=context_for(user["id"],body.conversation_id,include_history=get_settings().ai_provider!="builtin")
+    context_done=perf_counter()
     try:
         result=run_agent(body.question.strip(),user["id"],dataset,history)
+        agent_done=perf_counter()
         save_result(body.conversation_id,user["id"],body.question.strip(),result)
+        saved=perf_counter()
+        timing_log.info("analysis_timing context_ms=%.1f agent_ms=%.1f save_ms=%.1f total_ms=%.1f",
+                        (context_done-started)*1000,(agent_done-context_done)*1000,
+                        (saved-agent_done)*1000,(saved-started)*1000)
         return result
     except HTTPException:
         raise
