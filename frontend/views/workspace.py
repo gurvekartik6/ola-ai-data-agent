@@ -13,7 +13,7 @@ def literal(value):
 def dashboard(token):
     st.title("Workspace overview")
     st.caption("Monitor your datasets, record coverage and conversation activity.")
-    top,refresh,upload=st.columns([4,1,1.3])
+    _,refresh,upload=st.columns([4,1,1.3])
     with refresh:
         if st.button("Refresh",icon=":material/refresh:",width="stretch"):
             st.rerun()
@@ -138,7 +138,9 @@ def analyst(token,history):
         st.title("What would you like to analyze?")
         ids=list(by_id)
         preferred=st.session_state.get("active_dataset")
-        dataset_id=st.selectbox("Select a dataset",ids,index=ids.index(preferred) if preferred in ids else 0,
+        if st.session_state.get("draft_dataset") not in ids:
+            st.session_state["draft_dataset"]=preferred if preferred in ids else ids[0]
+        dataset_id=st.selectbox("Select a dataset",ids,
             format_func=lambda key:f'{by_id[key]["name"]} · {by_id[key]["row_count"]:,} records',key="draft_dataset")
         st.session_state["active_dataset"]=dataset_id
     data=by_id[dataset_id]
@@ -176,7 +178,8 @@ def analyst(token,history):
             st.session_state.pop("failed_question",None)
             st.rerun()
     typed=st.chat_input("Ask anything about your CSV",max_chars=2000)
-    question=(typed or st.session_state.pop("pending_prompt","")).strip()
+    pending=st.session_state.pop("pending_prompt","")
+    question=(typed or pending).strip()
     if not question:
         return
     with st.chat_message("user",avatar=":material/person:"):
@@ -197,7 +200,8 @@ def analyst(token,history):
                 st.session_state["failed_question"]={"question":question,"dataset_id":dataset_id,"thread_id":thread["id"] if thread else None}
                 status.update(label="Analysis failed",state="error",expanded=True)
                 st.error(str(exc))
-                st.button("Return to conversation",on_click=lambda:None,key="after_failure")
+                st.button("Retry question",key="after_failure",icon=":material/refresh:",
+                          on_click=lambda:st.session_state.update(pending_prompt=question))
                 return
     st.session_state.pop("failed_question",None)
     st.rerun()
