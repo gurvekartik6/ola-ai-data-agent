@@ -1,9 +1,11 @@
 # Database setup
 
-The shared schema in 001_schema.sql is installed on Neon database datahelmai_db. It contains five tables and indexes. The NOLOGIN role datahelm_reader provides restricted permissions.
+Neon database datahelmai_db contains the original initial public schema plus the additive 004_original_dataset_schema.sql migration. No existing tables were dropped.
 
-Hosted application login datahelm_app has been provisioned. Actual SQL under that role verified reads, no insert/update/delete/truncate, no schema creation, and no access to users.name. Obtain its connection URI through the Neon dashboard and configure DATABASE_URL privately with TLS (sslmode=require). Do not use the owner connection for generated SQL.
+- source_data: five original CSV-shaped private tables (48 fields total).
+- analytics: five privacy-filtered views used by the API.
+- datahelm_app: restricted LOGIN; inherits datahelm_reader.
 
-All five hosted tables were empty at verification. The original dataset was unavailable. See ../datasets/README.md for import instructions. Use a separately authorized write connection for import only.
+Verified on Neon: the restricted login can read the five analytics views and has no USAGE on source_data. The views exclude direct identity fields, comments, payment transaction IDs and exact coordinates. Configure the restricted connection URI privately with TLS. Do not use an owner URI for the AI agent.
 
-002_seed.sql and 003_local_reader.sh are local Docker initialization scripts only. Do not run them on Neon.
+The source files contain 61,073 rows; the new Neon source tables currently contain zero. Import using the private procedure in ../datasets/README.md. Local Docker initialization also creates the old demonstration tables, which are no longer queried by the application. Do not run local-only seed and reader scripts on Neon.

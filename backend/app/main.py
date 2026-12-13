@@ -1,10 +1,15 @@
 """HTTP boundary for authenticated analytics and CSV processing."""
 import logging
-import secrets
 from typing import Annotated
-from fastapi import FastAPI, Depends, HTTPException, Header, UploadFile, File
+from uuid import UUID
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
+from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from psycopg import Error as DatabaseError
 from pydantic import BaseModel, Field
-from config.settings import get_settings
+from app.auth.router import router as auth_router, current_user
+from app.auth.database import workspace_connect
+from app.workspace import router as workspace_router, require_conversation, save_result
 from app.database import connect, read_query
 from app.llm import generate
 from app.agents.data_agent import run_agent
@@ -13,16 +18,23 @@ from app.agents.etl_analyst import profile_csv, MAX_BYTES
 log = logging.getLogger(__name__)
 app = FastAPI(title="DataHelm AI", version="0.1.0")
 
-def authorize(authorization: Annotated[str | None, Header()] = None):
-    token = get_settings().app_token
-    if not token:
-        raise HTTPException(503, "Application token is not configured.")
-    expected = "Bearer " + token.get_secret_value()
-    if not secrets.compare_digest((authorization or "").encode(), expected.encode()):
-        raise HTTPException(401, "Authentication required.")
+app.include_router(auth_router)
+app.include_router(workspace_router)
+User = Annotated[dict, Depends(current_user)]
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    # Never echo submitted passwords, recovery codes or bearer credentials.
+    return JSONResponse(status_code=422, content={"detail": "Invalid request. Check the required fields and their lengths."})
+
+@app.exception_handler(DatabaseError)
+async def database_error(request, exc):
+    log.warning("Database operation failed")
+    return JSONResponse(status_code=503, content={"detail": "Database temporarily unavailable."})
 
 class Question(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
+    conversation_id: UUID
 
 @app.get("/api/live")
 def live():
@@ -32,23 +44,29 @@ def live():
 def ready():
     try:
         with connect() as conn:
-            conn.execute("SELECT 1")
+            conn.execute("SELECT 1 FROM analytics.rides LIMIT 1")
+        with workspace_connect() as conn:
+            conn.execute("SELECT 1 FROM workspace.accounts LIMIT 1")
         return {"status": "ready"}
     except Exception:
         log.warning("Database readiness check failed")
         raise HTTPException(503, "Database unavailable.")
 
-@app.post("/api/analyze", dependencies=[Depends(authorize)])
-def analyze(body: Question):
+@app.post("/api/analyze")
+def analyze(body: Question, user: User):
+    with workspace_connect() as conn:
+        require_conversation(conn, body.conversation_id, user["id"])
     try:
-        return run_agent(body.question)
+        result = run_agent(body.question)
+        save_result(body.conversation_id, user["id"], body.question, result)
+        return result
     except ValueError:
         raise HTTPException(422, "Request or generated query did not pass validation.")
     except Exception:
         log.warning("Analysis failed")
         raise HTTPException(502, "Analysis unavailable; check database and AI configuration.")
 
-@app.post("/api/profile", dependencies=[Depends(authorize)])
+@app.post("/api/profile", dependencies=[Depends(current_user)])
 def profile(file: Annotated[UploadFile, File()]):
     try:
         return profile_csv(file.file.read(MAX_BYTES + 1))
@@ -58,18 +76,18 @@ def profile(file: Annotated[UploadFile, File()]):
         file.file.close()
 
 
-@app.get("/api/session", dependencies=[Depends(authorize)])
-def session():
-    return {"authenticated": True}
+@app.get("/api/session")
+def session(user: User):
+    return {"authenticated": True, "user": user}
 
-@app.get("/api/dashboard", dependencies=[Depends(authorize)])
+@app.get("/api/dashboard", dependencies=[Depends(current_user)])
 def dashboard():
     try:
         metrics = read_query("""
             SELECT (SELECT count(*) FROM rides) AS rides,
                    (SELECT count(*) FROM rides WHERE status='completed') AS completed,
-                   (SELECT coalesce(sum(amount),0) FROM payments WHERE status='paid') AS revenue,
-                   (SELECT round(avg(score),2) FROM ratings) AS rating
+                   (SELECT coalesce(sum(amount),0) FROM payments WHERE payment_status='completed') AS revenue,
+                   (SELECT round(avg(rating),2) FROM ratings) AS rating
         """)[0]
         metrics["by_status"] = read_query("SELECT status, count(*) AS rides FROM rides GROUP BY status ORDER BY status")
         return metrics
@@ -77,7 +95,7 @@ def dashboard():
         log.warning("Dashboard query failed")
         raise HTTPException(503, "Analytics database unavailable.")
 
-@app.post("/api/ai/check", dependencies=[Depends(authorize)])
+@app.post("/api/ai/check", dependencies=[Depends(current_user)])
 def ai_check():
     # The probe sends no application records or user information.
     try:
